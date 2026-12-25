@@ -126,6 +126,7 @@ import {
 } from "../editorPreferences";
 import { openInEditorMenuLabel } from "../editorLabels";
 import { resolveDiffThemeName } from "../lib/diffRendering";
+import { registerIdleMemoryShrinkCallback } from "../lib/idleMemoryShrinker";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
@@ -532,6 +533,13 @@ const EMPTY_RESOLVED_FILE_LINK_SOURCES = {
 const MAX_CACHED_BLOCK_CHARS = 500_000;
 const finishedBlockFileLinkSources = new Map<string, BlockFileLinkSources>();
 let cachedBlockChars = 0;
+
+export function trimMarkdownFileLinkCache(): void {
+  finishedBlockFileLinkSources.clear();
+  cachedBlockChars = 0;
+}
+
+registerIdleMemoryShrinkCallback(trimMarkdownFileLinkCache);
 
 function readOrComputeCachedBlockFileLinkSources(
   key: string,
@@ -2165,6 +2173,13 @@ function ChatMarkdown({
         componentState.isStreaming && (!remounted || renderText !== textAtMount) ? "" : undefined
       }
       onCopy={handleCopy}
+      onDoubleClick={(event) => {
+        const code =
+          event.target instanceof Element ? event.target.closest("code[data-inline-code]") : null;
+        if (code && event.currentTarget.contains(code)) {
+          event.currentTarget.ownerDocument.getSelection()?.selectAllChildren(code);
+        }
+      }}
       onKeyDown={(event) => {
         if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
         const link = event.target instanceof Element ? event.target.closest("a") : null;

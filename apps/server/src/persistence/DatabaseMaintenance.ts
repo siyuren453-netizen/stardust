@@ -1,3 +1,5 @@
+import * as Clock from "effect/Clock";
+import { trimArchivedToolOutput } from "../custom/archivedToolOutput.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -244,7 +246,18 @@ const make = Effect.gen(function* () {
         yield* lockExclusively(databasePath);
         const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
         yield* onStep("prune-events");
-        const summary = yield* maintenance.pruneEventStore();
+        yield* trimArchivedToolOutput(yield* Clock.currentTimeMillis, Effect.void, 1);
+        const summary = yield* maintenance.pruneEventStore(Effect.void, { immediate: true });
+        const storage = yield* readStorage;
+        const shortfall = yield* reclaimSpaceShortfall(
+          databasePath,
+          storage.databaseBytes - storage.reclaimableBytes,
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+        );
+        if (shortfall)
+          return yield* new DiskSpaceCheckError({ path: databasePath, cause: shortfall });
         yield* onStep("vacuum");
         // VACUUM is required to enable incremental auto_vacuum on existing databases.
         yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;

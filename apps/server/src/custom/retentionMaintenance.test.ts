@@ -151,6 +151,8 @@ it.effect(
       const extraIds = ["extra-1", "extra-2", "extra-3"];
       const items = [
         ...extraIds.map((id) => ({ id, thread: "old", type: "command_execution", output: big })),
+        { id: "diff", thread: "old", type: "file_change", output: big },
+        { id: "agent", thread: "old", type: "subagent", output: big },
         { id: "settled", thread: "settled", type: "command_execution", output: big },
         { id: "history", thread: "history", type: "command_execution", output: big },
         { id: "command", thread: "old", type: "command_execution", output: big },
@@ -194,9 +196,24 @@ it.effect(
           type,
           input: id === "deleted" ? big : "echo",
           toolName: "test",
+          ...(type === "file_change" ? { fileName: "example.ts", diffStr: output } : {}),
+          ...(type === "subagent"
+            ? {
+                subagentId: "agent",
+                origin: "app_owned",
+                driver: "codex",
+                providerInstanceId: "codex",
+                childThreadId: null,
+                prompt: "keep",
+                result: output,
+                progress: "ok",
+              }
+            : {}),
           ...(type === "assistant_message"
             ? { text: output, streaming: false, messageId: "assistant-message" }
-            : { output }),
+            : type === "file_change" || type === "subagent"
+              ? {}
+              : { output }),
         });
         originals.set(id, payload);
         yield* sql`INSERT INTO orchestration_v2_projection_turn_items
@@ -208,7 +225,7 @@ it.effect(
       const reclaim = Effect.sync(() => {
         reclaims++;
       });
-      assert.equal(yield* trimArchivedToolOutput(now, reclaim), 8);
+      assert.equal(yield* trimArchivedToolOutput(now, reclaim), 10);
       assert.equal(reclaims, 1);
       const rows = sql<{
         turn_item_id: string;
@@ -218,9 +235,16 @@ it.effect(
       const after = yield* rows;
       for (const row of after) {
         if (
-          ["history", "settled", "command", "tool", "deleted", ...extraIds].includes(
-            row.turn_item_id,
-          )
+          [
+            "diff",
+            "agent",
+            "history",
+            "settled",
+            "command",
+            "tool",
+            "deleted",
+            ...extraIds,
+          ].includes(row.turn_item_id)
         ) {
           const item = decodeItem(row.payload_json);
           const output =
@@ -228,7 +252,11 @@ it.effect(
               ? JSON.stringify(item.output)
               : item.type === "command_execution"
                 ? item.output
-                : undefined;
+                : item.type === "file_change"
+                  ? item.diffStr
+                  : item.type === "subagent"
+                    ? item.result
+                    : undefined;
           assert.include(output, "begin");
           assert.include(output, "end");
           assert.include(output, "历史工具记录已自动精简");

@@ -333,7 +333,7 @@ describe("HeavyLoadQueueService", () => {
           threadId: ThreadId.make("t-2"),
           runId: RunId.make("r-2"),
           title: "Heavy 2",
-          modelSelection: heavySelection("gpt-6.2-astra"),
+          modelSelection: { ...heavySelection("gpt-6.2-astra"), instanceId: "second" },
         });
         expect(first.status).toBe("acquired");
         expect(second.status).toBe("acquired");
@@ -351,7 +351,7 @@ describe("HeavyLoadQueueService", () => {
             threadId: ThreadId.make("t-4"),
             runId: RunId.make("r-4"),
             title: "Heavy 4",
-            modelSelection: heavySelection("o3"),
+            modelSelection: { ...heavySelection("o3"), instanceId: "second" },
           }),
         );
         yield* Effect.yieldNow;
@@ -464,7 +464,7 @@ describe("HeavyLoadQueueService", () => {
               threadId: ThreadId.make("t-q2"),
               runId: RunId.make("r-q2"),
               title: "Queued 2",
-              modelSelection: heavySelection(),
+              modelSelection: { ...heavySelection(), instanceId: "second" },
             }),
           );
           const q3Fiber = yield* Effect.forkChild(
@@ -771,7 +771,7 @@ describe("HeavyLoadQueueService", () => {
               threadId: ThreadId.make("t-live-2"),
               runId: RunId.make("r-live-2"),
               title: "Queued 2",
-              modelSelection: heavySelection(),
+              modelSelection: { ...heavySelection(), instanceId: "second" },
             }),
           );
           const f3 = yield* Effect.forkChild(

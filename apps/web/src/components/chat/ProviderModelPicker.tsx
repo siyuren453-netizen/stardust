@@ -96,6 +96,8 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
 /** What a docked effort column needs from its picker: the model it serves. */
 export const DockedPickerContext = createContext<{ modelLabel: string }>({ modelLabel: "" });
 
+const catalogRefreshAt = new Map<EnvironmentId, number>();
+
 export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
   workspaceCwd?: string | null;
@@ -157,9 +159,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     // An older server drops the field and probes every provider.
     const config = registry.get(serverEnvironment.configValueAtom(environmentId));
     if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
+    const now = Date.now();
+    const last = catalogRefreshAt.get(environmentId);
+    if (last !== undefined && now - last < 60_000) return;
+    catalogRefreshAt.set(environmentId, now);
     void refreshProviders({ environmentId, input: { modelCatalogOnly: true } });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server for newly released models on every open; a parent, a keybinding or the palette can open the picker, so no one handler sees them all
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server for newly released models on open; a parent, a keybinding or the palette can open the picker, so no one handler sees them all
   useEffect(() => {
     if (isMenuOpen) refreshModelCatalog();
   }, [isMenuOpen]);

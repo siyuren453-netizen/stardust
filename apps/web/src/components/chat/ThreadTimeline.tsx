@@ -23,9 +23,15 @@ import {
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
 } from "../ChatView.logic";
+import { useIdleMemoryShrunk } from "../../lib/idleMemoryShrinker";
 import { KeepAliveHiddenContext } from "./backgroundThread";
 import { MessagesTimeline } from "./MessagesTimeline";
-import { reconcileKeepAliveTimelines, type KeepAliveTimelineSlot } from "./threadKeepAlive";
+import {
+  IDLE_KEPT_ALIVE_TIMELINES,
+  MAX_KEPT_ALIVE_TIMELINES,
+  reconcileKeepAliveTimelines,
+  type KeepAliveTimelineSlot,
+} from "./threadKeepAlive";
 import type { TimelineViewport } from "./timelineViewport";
 
 const HIDDEN_TIMELINE_STYLE: CSSProperties = {
@@ -159,6 +165,8 @@ export function ThreadTimeline({
   // while still reacting immediately when a parked thread is deleted, archived, or tag-hidden.
   const liveThreadRefs = useAtomValue(environmentThreadShells.threadRefsAtom);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const idleMemoryShrunk = useIdleMemoryShrunk();
+  const maxServerSlots = idleMemoryShrunk ? IDLE_KEPT_ALIVE_TIMELINES : MAX_KEPT_ALIVE_TIMELINES;
   const poolThreadKey = keepAlivePoolEnabled
     ? (activeThreadKey ?? timelineProps.routeThreadKey)
     : null;
@@ -206,6 +214,7 @@ export function ThreadTimeline({
         activeThreadKey: poolThreadKey,
         activeIsDraft,
         nextSeq,
+        maxServerSlots,
         isThreadEvicted: (key) => {
           if (seenLiveKeys.has(key) && !liveKeySet.has(key)) return true;
           const ref = parseScopedThreadKey(key);

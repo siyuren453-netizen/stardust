@@ -69,7 +69,9 @@ export type ModelOption = {
 };
 
 export function normalizeModelDisplayName(name: string): string {
-  return name.replace(/\b(GPT-\d+(?:\.\d+)?)-([A-Za-z][A-Za-z0-9]*)\b/gu, "$1 $2");
+  return name
+    .replace(/\b(GPT-\d+(?:\.\d+)?)-([A-Za-z][A-Za-z0-9]*)\b/gu, "$1 $2")
+    .replace(/\b(Claude\s+(?:Opus|Sonnet|Haiku|Fable)\s+\d+)-(\d{1,2})\b/giu, "$1.$2");
 }
 
 export function compactModelLabel(
@@ -118,6 +120,24 @@ export function formatMobileModelDisplayName(
       .map(capitalizeModelSlugToken)
       .join(" ");
     return suffixWords ? `GPT-${version} ${suffixWords}` : `GPT-${version}`;
+  }
+
+  const claudeMatch =
+    /^(?:claude-)?(opus|sonnet|haiku|fable)-(\d+)[.-](\d{1,2})(?:$|([-_[].*))$/iu.exec(source);
+  if (claudeMatch) {
+    const family = capitalizeModelSlugToken(claudeMatch[1] ?? "");
+    const version = `${claudeMatch[2]}.${claudeMatch[3]}`;
+    const rest = claudeMatch[4] ?? "";
+    if (!rest) return `Claude ${family} ${version}`;
+    if (rest.startsWith("[")) return `Claude ${family} ${version}${rest}`;
+    const suffixWords = rest
+      .split(/[-_]+/u)
+      .filter(Boolean)
+      .map(capitalizeModelSlugToken)
+      .join(" ");
+    return suffixWords
+      ? `Claude ${family} ${version} ${suffixWords}`
+      : `Claude ${family} ${version}`;
   }
 
   const shared = formatModelSlugName(source);

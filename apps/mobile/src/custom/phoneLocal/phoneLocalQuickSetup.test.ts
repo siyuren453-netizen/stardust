@@ -86,7 +86,7 @@ describe("PHONE_LOCAL_QUICK_PRESETS", () => {
       name: "Anthropic",
       protocol: "anthropic-compatible",
       baseUrl: "https://api.anthropic.com",
-      models: ["claude-sonnet-5-5", "claude-opus-5-5"],
+      models: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5-5", "claude-opus-5-5"],
       requiresApiKey: true,
     });
     expect(byId.get("gemini")).toMatchObject({
@@ -100,7 +100,11 @@ describe("PHONE_LOCAL_QUICK_PRESETS", () => {
       name: "OpenRouter",
       protocol: "openai-compatible",
       baseUrl: "https://openrouter.ai/api/v1",
-      models: ["deepseek/deepseek-v4.1-flash", "anthropic/claude-sonnet-5.5"],
+      models: [
+        "deepseek/deepseek-v4.1-flash",
+        "anthropic/claude-sonnet-5.6",
+        "anthropic/claude-opus-5.6",
+      ],
       requiresApiKey: true,
     });
     expect(byId.get("ollama")).toMatchObject({

@@ -11,6 +11,8 @@ export interface UsageDailyChartProps {
   readonly daily: readonly DailyTotals[];
   readonly metric: UsageChartMetric;
   readonly height: number;
+  readonly isPast24Hours?: boolean;
+  readonly timeZone?: string;
 }
 
 export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChartProps) {

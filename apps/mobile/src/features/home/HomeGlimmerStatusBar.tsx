@@ -25,33 +25,44 @@ export function HomeGlimmerStatusBar(props: {
       ? undefined
       : props.environments.find(
           (environment) => environment.environmentId === props.selectedEnvironmentId,
-        )) ?? props.environments.find((environment) => environment.connectionState === "connected");
+        )) ??
+    props.environments.find((environment) => environment.connectionState === "connected") ??
+    props.environments.find(
+      (environment) =>
+        environment.connectionState === "connecting" ||
+        environment.connectionState === "reconnecting",
+    ) ??
+    props.environments[0];
   const host = activeEnvironment?.label.trim() || gt("Offline");
   const isConnected = activeEnvironment?.connectionState === "connected";
+  const isReconnecting =
+    activeEnvironment?.connectionState === "connecting" ||
+    activeEnvironment?.connectionState === "reconnecting";
+  const statusLabel = isConnected
+    ? gt("Connected")
+    : isReconnecting
+      ? gt("Reconnecting…")
+      : gt("Offline");
+  const dotColor = isConnected ? tokens.ok : isReconnecting ? tokens.warn : tokens.bad;
+  const statusTextColor = isConnected ? tokens.ok : isReconnecting ? tokens.warn : tokens.t2;
 
   return (
     <View className="mx-4 mt-2 overflow-hidden rounded-[16px] bg-card">
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${host}, ${isConnected ? gt("Connected") : gt("Offline")}`}
+        accessibilityLabel={`${host}, ${statusLabel}`}
         onPress={props.onOpenEnvironments}
         className="min-h-11 flex-row items-center gap-2 px-3 active:opacity-70"
       >
-        <View
-          className="size-2 rounded-full"
-          style={{ backgroundColor: isConnected ? tokens.ok : tokens.bad }}
-        />
+        <View className="size-2 rounded-full" style={{ backgroundColor: dotColor }} />
         <AppText
           numberOfLines={1}
           className="min-w-0 flex-1 text-sm font-t3-medium text-foreground"
         >
           {host}
         </AppText>
-        <AppText
-          className="text-xs font-t3-medium"
-          style={{ color: isConnected ? tokens.ok : tokens.t2 }}
-        >
-          {isConnected ? gt("Connected") : gt("Offline")}
+        <AppText className="text-xs font-t3-medium" style={{ color: statusTextColor }}>
+          {statusLabel}
         </AppText>
         <SymbolView name="chevron.right" size={13} tintColor={tokens.t3} />
       </Pressable>

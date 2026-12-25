@@ -624,6 +624,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           topInset={anchorTopInset}
           bottomInset={bottomContentInset}
           horizontalPadding={horizontalPadding}
+          onReconnect={props.onReconnect}
         />
       </View>
     );
@@ -692,7 +693,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             drawDistance={500}
             {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
             keyboardShouldPersistTaps="always"
-            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}
+            keyboardDismissMode="on-drag"
             // Android scrolls a tapped selectable message into view when it takes focus, which reads
             // as a user scroll and drops end following before the keyboard closes.
             scrollsChildToFocus={false}

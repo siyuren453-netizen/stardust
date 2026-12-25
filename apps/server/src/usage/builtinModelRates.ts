@@ -36,6 +36,20 @@ interface BuiltinLiteLlmRateEntry {
 }
 
 export const BUILTIN_FALLBACK_RATE_DOCUMENT: Readonly<Record<string, BuiltinLiteLlmRateEntry>> = {
+  "claude-opus-5-6": {
+    input_cost_per_token: 4e-6,
+    output_cost_per_token: 2e-5,
+    cache_read_input_token_cost: 2e-7,
+    cache_creation_input_token_cost: 5e-6,
+    cache_creation_input_token_cost_above_1hr: 8e-6,
+  },
+  "claude-sonnet-5-6": {
+    input_cost_per_token: 2e-6,
+    output_cost_per_token: 1e-5,
+    cache_read_input_token_cost: 1e-7,
+    cache_creation_input_token_cost: 2.5e-6,
+    cache_creation_input_token_cost_above_1hr: 4e-6,
+  },
   "claude-opus-5-5": {
     input_cost_per_token: 4e-6,
     output_cost_per_token: 2e-5,

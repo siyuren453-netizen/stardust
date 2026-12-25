@@ -12,7 +12,9 @@ import * as Build from "./buildProgressService.ts";
 import * as Bots from "./botHomeService.ts";
 import * as Files from "./fileTransferService.ts";
 import * as LoadQueue from "./heavyLoadQueueService.ts";
+import * as MailButler from "./mailButlerService.ts";
 import * as Peers from "./peerThreadDispatchService.ts";
+import * as PersonalSync from "./personalSyncService.ts";
 import * as Rooms from "./groupRoomsService.ts";
 import * as Metrics from "./systemMetricsService.ts";
 
@@ -20,6 +22,9 @@ function setup() {
   const listeners = new Set<Parameters<Files.FileTransferService["Service"]["subscribe"]>[0]>();
   const loadQueueListeners = new Set<
     Parameters<LoadQueue.HeavyLoadQueueService["Service"]["subscribe"]>[0]
+  >();
+  const personalSyncListeners = new Set<
+    Parameters<PersonalSync.PersonalSyncService["Service"]["subscribe"]>[0]
   >();
   const closed = Promise.withResolvers<void>();
   let active = 0;
@@ -99,6 +104,21 @@ function setup() {
   const bots = Layer.mock(Bots.BotHomeService)({
     subscribe: Effect.succeed(Stream.make({ botId: "example", kind: "memory" as const })),
   });
+  const personalSync = Layer.mock(PersonalSync.PersonalSyncService)({
+    getState: Effect.succeed({
+      version: 3,
+      updatedAt: "2026-12-07T00:00:00.000Z",
+      assistantReadWatermarks: {},
+    }),
+    subscribe: (listener) => {
+      const off = acquire();
+      personalSyncListeners.add(listener);
+      return () => {
+        personalSyncListeners.delete(listener);
+        off();
+      };
+    },
+  });
   const deps = Layer.mergeAll(
     auth,
     files,
@@ -107,6 +127,7 @@ function setup() {
     rooms,
     loadQueue,
     bots,
+    personalSync,
     Metrics.layer,
   ).pipe(Layer.provideMerge(NodeServices.layer));
   const app = HttpRouter.toWebHandler(
@@ -119,10 +140,17 @@ function setup() {
         headers: role ? { authorization: role } : {},
       }),
     );
-  return { send, dispose: app.dispose, listeners, loadQueueListeners, closed: closed.promise };
+  return {
+    send,
+    dispose: app.dispose,
+    listeners,
+    loadQueueListeners,
+    personalSyncListeners,
+    closed: closed.promise,
+  };
 }
 
-it("streams an initial snapshot of every topic, then file and load-queue updates, and releases subscriptions on disconnect", async () => {
+it("streams an initial snapshot of every topic, then file, load-queue, mail-butler, and personal-sync updates, and releases subscriptions on disconnect", async () => {
   const app = setup();
   try {
     const response = await app.send("", "read");
@@ -146,7 +174,7 @@ it("streams an initial snapshot of every topic, then file and load-queue updates
       return event;
     };
     try {
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 10; i++) {
         const event = await read();
         if (event.kind === "update") {
           expect(event).toMatchObject({
@@ -158,6 +186,8 @@ it("streams an initial snapshot of every topic, then file and load-queue updates
         expect(event.kind).toBe("snapshot");
         if (event.topic === "system-metrics") expect(event.payload.history).toEqual([]);
         if (event.topic === "load-queue") expect(event.payload.version).toBe(1);
+        if (event.topic === "personal-sync") expect(event.payload.version).toBe(3);
+        if (event.topic === "mail-butler") expect(event.payload).toEqual({ ready: true });
         seen.add(event.topic);
       }
       expect([...seen].toSorted()).toEqual([
@@ -166,7 +196,9 @@ it("streams an initial snapshot of every topic, then file and load-queue updates
         "file-transfer",
         "group-rooms",
         "load-queue",
+        "mail-butler",
         "peer-dispatch",
+        "personal-sync",
         "system-metrics",
       ]);
       for (const listener of app.listeners) listener({ reason: "upload", version: 3 });
@@ -199,12 +231,32 @@ it("streams an initial snapshot of every topic, then file and load-queue updates
         kind: "update",
         payload: { version: 2, maxConcurrent: 4 },
       });
+      MailButler.publishMailButlerChange({
+        operation: "sync",
+        accountId: "acc-1",
+        updatedAt: 1_760_000_000_000,
+      });
+      expect(await read()).toMatchObject({
+        topic: "mail-butler",
+        kind: "update",
+        payload: { operation: "sync", accountId: "acc-1" },
+      });
+      for (const listener of app.personalSyncListeners) {
+        listener({ version: 3, updatedAt: "2026-12-07T00:00:00.000Z" });
+        listener({ version: 4, updatedAt: "2026-12-07T00:01:00.000Z" });
+      }
+      expect(await read()).toMatchObject({
+        topic: "personal-sync",
+        kind: "update",
+        payload: { version: 4, updatedAt: "2026-12-07T00:01:00.000Z" },
+      });
     } finally {
       await reader.cancel();
     }
     await app.closed;
     expect(app.listeners.size).toBe(0);
     expect(app.loadQueueListeners.size).toBe(0);
+    expect(app.personalSyncListeners.size).toBe(0);
   } finally {
     await app.dispose();
   }

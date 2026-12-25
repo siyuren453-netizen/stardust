@@ -1,4 +1,4 @@
-html:root[data-theme-id="stardust"] {
+html:root {
   --surface-grain: none;
   --radius: 0.75rem;
   --control-radius: 999px;
@@ -42,8 +42,8 @@ html:root[data-theme-id="stardust"] {
   --fable-inv-alert: color-mix(in srgb, var(--glimmer-bad) 62%, var(--glimmer-inv-ink));
   --fable-bad: var(--glimmer-bad);
   --fable-composer-shadow:
-    0 0 0 1px rgba(15, 23, 36, 0.11), 0 0 0 0 rgba(255, 182, 41, 0),
-    0 2px 6px -1px rgba(15, 23, 36, 0.06), 0 14px 34px -12px rgba(15, 23, 36, 0.13);
+    0 0 0 1px rgba(15, 23, 36, 0.11), 0 2px 6px -1px rgba(15, 23, 36, 0.06),
+    0 14px 34px -12px rgba(15, 23, 36, 0.13);
   --fable-diff-add: var(--glimmer-ok-soft);
   --fable-diff-add-num: rgba(18, 148, 91, 0.17);
   --fable-diff-del: var(--glimmer-del-soft);
@@ -91,7 +91,7 @@ html:root[data-theme-id="stardust"] {
   accent-color: var(--glimmer-accent);
 }
 
-html:root[data-theme-id="stardust"].dark {
+html:root.dark {
   --glimmer-sub-header: var(--glimmer-raise);
   --glimmer-raise-strong: var(--glimmer-elev);
   --glimmer-t4: var(--app-theme-placeholder);
@@ -172,14 +172,14 @@ html:root[data-theme-id="stardust"].dark {
   accent-color: var(--glimmer-accent);
 }
 
-html:root[data-theme-id="stardust"] {
-  body {
-    font-family: var(--font-sans);
-    font-variant-numeric: tabular-nums;
-    font-size: 0.875rem;
-    -webkit-font-smoothing: antialiased;
-  }
+html:root body {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.875rem;
+  -webkit-font-smoothing: antialiased;
+}
 
+[data-glimmer-shell] {
   /* Crisp 500 weight for headings and sidebar captions so Windows Microsoft YaHei never snaps to 700 bold. */
   [data-sidebar-cap],
   [data-sidebar="group-label"] {
@@ -333,9 +333,9 @@ html:root[data-theme-id="stardust"] {
   [data-slot="input-control"]:not([data-unstyled]):focus-within,
   [data-slot="textarea-control"]:not([data-unstyled]):focus-within {
     background: var(--glimmer-elev);
-    border-color: rgba(255, 182, 41, 0.42);
+    border-color: color-mix(in srgb, var(--primary) 60%, transparent);
     box-shadow:
-      0 0 0 3px rgba(255, 182, 41, 0.1),
+      0 0 0 3px var(--glimmer-accent-soft),
       0 1px 3px rgba(15, 23, 36, 0.05);
   }
 
@@ -363,9 +363,9 @@ html:root[data-theme-id="stardust"] {
 
   [data-slot="combobox-search"]:focus-within {
     background: var(--glimmer-elev);
-    border-color: rgba(255, 182, 41, 0.42);
+    border-color: color-mix(in srgb, var(--primary) 60%, transparent);
     box-shadow:
-      0 0 0 3px rgba(255, 182, 41, 0.1),
+      0 0 0 3px var(--glimmer-accent-soft),
       0 1px 3px rgba(15, 23, 36, 0.05);
   }
 
@@ -396,9 +396,9 @@ html:root[data-theme-id="stardust"] {
     ):focus-visible {
     outline: none;
     background: var(--glimmer-elev);
-    border-color: rgba(255, 182, 41, 0.42);
+    border-color: color-mix(in srgb, var(--primary) 60%, transparent);
     box-shadow:
-      0 0 0 3px rgba(255, 182, 41, 0.1),
+      0 0 0 3px var(--glimmer-accent-soft),
       0 1px 3px rgba(15, 23, 36, 0.05);
   }
 
@@ -411,7 +411,7 @@ html:root[data-theme-id="stardust"] {
   }
 
   :is(button, select, a, [role="button"], [tabindex]:not([tabindex="-1"])):focus-visible {
-    outline: 2px solid var(--ring);
+    outline: 2px solid var(--primary);
     outline-offset: 1px;
   }
 
@@ -426,8 +426,9 @@ html:root[data-theme-id="stardust"] {
     :where(input, textarea):not([data-slot="input"]):not([data-slot="textarea"]):not(
         [data-slot="combobox-input"]
       ):focus-visible {
-      border-color: var(--glimmer-line-strong);
+      border-color: var(--primary);
       box-shadow:
+        0 0 0 3px var(--glimmer-accent-soft),
         0 1px 3px rgba(0, 0, 0, 0.22),
         0 4px 14px -4px rgba(0, 0, 0, 0.36);
     }
@@ -906,36 +907,38 @@ html:root[data-theme-id="stardust"] {
 }
 
 @container composer-card (max-width: 460px) {
-  html:root[data-theme-id="stardust"] [data-composer-leading] [data-composer-control-label],
-  html:root[data-theme-id="stardust"] [data-composer-leading] span:not(:has(svg)) {
+  html:root [data-glimmer-shell] [data-composer-leading] [data-composer-control-label],
+  html:root [data-glimmer-shell] [data-composer-leading] span:not(:has(svg)) {
     display: none;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html:root[data-theme-id="stardust"] [data-slot="composer-host"],
-  html:root[data-theme-id="stardust"] [data-inspector-tab-slider],
-  html:root[data-theme-id="stardust"] [data-liquid-quota-popup] {
+  html:root [data-glimmer-shell] [data-slot="composer-host"],
+  html:root [data-glimmer-shell] [data-inspector-tab-slider],
+  html:root [data-glimmer-shell] [data-liquid-quota-popup] {
     transition: none;
   }
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  html:root[data-theme-id="stardust"] [data-slot="composer-host"],
-  html:root[data-theme-id="stardust"] [data-slot="sidebar-inset"] {
+  html:root [data-glimmer-shell] [data-slot="composer-host"],
+  html:root [data-glimmer-shell] [data-slot="sidebar-inset"] {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 }
 
-html.wco:root[data-theme-id="stardust"]
+html.wco:root
+  [data-glimmer-shell]
   [data-slot="split-pane-tabbar"][data-top-edge="true"]
   [data-slot="split-pane-tabbar-actions"] {
   position: relative;
   padding-right: 12px;
 }
 
-html.wco:root[data-theme-id="stardust"]
+html.wco:root
+  [data-glimmer-shell]
   [data-slot="split-pane-tabbar"][data-top-edge="true"]
   [data-slot="split-pane-tabbar-actions"]::after {
   content: "";
@@ -949,7 +952,7 @@ html.wco:root[data-theme-id="stardust"]
   pointer-events: none;
 }
 
-html:root[data-theme-id="stardust"] :is([data-chat-composer-stack], [data-slot="composer-shell"]) {
+html:root [data-glimmer-shell] :is([data-chat-composer-stack], [data-slot="composer-shell"]) {
   --composer-send-accent: var(--glimmer-accent);
   --v9-ac: var(--glimmer-accent);
   --v9-ac-text: var(--glimmer-lamp-text);
@@ -1011,12 +1014,12 @@ html[data-stardust-wallpaper="on"] .diff-render-surface {
   --code-background: color-mix(in srgb, var(--background) 80%, transparent);
 }
 
-html[data-stardust-wallpaper="on"][data-theme-id="stardust"].dark .diff-render-surface {
+html[data-stardust-wallpaper="on"].dark [data-glimmer-shell] .diff-render-surface {
   --code-background: color-mix(in srgb, var(--glimmer-sub) 76%, transparent);
 }
 
 @media (max-width: 767px) {
-  html:root:not(.wco)[data-theme-id="stardust"] [data-panel-layout-controls] {
+  html:root:not(.wco) [data-glimmer-shell] [data-panel-layout-controls] {
     height: 30px;
     min-height: 30px;
     max-height: 30px;
@@ -1025,16 +1028,16 @@ html[data-stardust-wallpaper="on"][data-theme-id="stardust"].dark .diff-render-s
     border: 0.5px solid var(--glimmer-line, var(--border));
     box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
   }
-  html:root:not(.wco)[data-theme-id="stardust"] [data-panel-layout-controls] [data-slot="toggle"] {
+  html:root:not(.wco) [data-glimmer-shell] [data-panel-layout-controls] [data-slot="toggle"] {
     height: 26px;
     width: 26px;
     min-width: 26px;
   }
-  html:root:not(.wco)[data-theme-id="stardust"] [data-layout-thumb] {
+  html:root:not(.wco) [data-glimmer-shell] [data-layout-thumb] {
     top: 2px;
     height: 26px;
   }
-  html:root[data-theme-id="stardust"] [data-slot="sheet-popup"][data-sidebar="sidebar"] {
+  html:root [data-slot="sheet-popup"][data-sidebar="sidebar"] {
     border-radius: 0 16px 16px 0;
   }
 }

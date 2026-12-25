@@ -67,7 +67,7 @@ import {
 } from "../sidebarPendingFileDropStore";
 import {
   resolveThreadDetailRef,
-  useQuietThreadProjection,
+  useChatViewQuietProjection,
   useQuietThreadShell,
   useThreadLastVisitedAt,
   useThreadUpdatedAt,
@@ -232,7 +232,7 @@ export default function ChatView(props: ChatViewProps) {
     shellExists: serverThreadShell !== null,
     waitForShell: draftThread !== null,
   });
-  const serverThreadProjection = useQuietThreadProjection(routeThreadDetailRef);
+  const serverThreadProjection = useChatViewQuietProjection(routeThreadDetailRef);
   const serverProjection = serverThreadProjection?.projection ?? null;
   const fallbackDetailRef = serverThreadShell === null ? routeThreadDetailRef : null;
   const fallbackUpdatedAt = useThreadUpdatedAt(fallbackDetailRef);
@@ -919,6 +919,12 @@ export default function ChatView(props: ChatViewProps) {
       <TaskTrailHost
         key={runs.planKey}
         threadRef={routeThreadRef}
+        liveThreadDetailRef={routeThreadDetailRef}
+        isServerThread={data.isServerThread}
+        serverThreadShell={data.serverThreadShell}
+        activeEnvironmentUnavailable={data.activeEnvironmentUnavailable}
+        hasActivePendingApproval={workspace.pendingRequests.activePendingApproval !== null}
+        hasAssistantConversation={assistantConversation !== undefined}
         progress={runs.taskTrailProgress}
         projection={serverProjection}
         details={runs.taskTrailDetailsValue}
@@ -1472,7 +1478,7 @@ export default function ChatView(props: ChatViewProps) {
                 activeThreadId: data.activeThreadId,
                 activeThread: data.activeThread,
                 activeThreadRuns: serverProjection?.runs ?? EMPTY_RUNS,
-                promptHistoryEntries: workspace.timelineEntries,
+                promptHistoryEntries: workspace.promptHistoryEntries,
                 forceExpandedOnMobile: true,
                 projectSelectionRequired: data.isLocalDraftThread && data.activeProject === null,
                 phase: workspace.phase,

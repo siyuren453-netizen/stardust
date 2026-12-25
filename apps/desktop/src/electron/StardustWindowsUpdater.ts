@@ -60,6 +60,8 @@ $backup = "$previousBackup-$(New-Guid)"
 $ready = $false
 $copyStarted = $false
 $relaunch = ${options.relaunch ? "$true" : "$false"}
+# NSIS reads everything after /D= as the folder, so it stays last and unquoted.
+$setupArguments = "/S --updated /currentuser /D=$dir"
 function Write-UpdateLog([string] $text) {
   Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) $text" -Encoding UTF8
 }
@@ -111,7 +113,7 @@ try {
   Copy-Item -LiteralPath $dir -Destination $backup -Recurse -Force
   Wait-InstallProcesses
   $ready = $true
-  $result = Start-Process -FilePath $setup -ArgumentList '/S', '--updated', '/currentuser' -PassThru
+  $result = Start-Process -FilePath $setup -ArgumentList $setupArguments -PassThru
   if (-not $result.WaitForExit($installerTimeoutMs)) {
     $timeoutSeconds = [Math]::Ceiling($installerTimeoutMs / 1000)
     try { Stop-Process -Id $result.Id -Force -ErrorAction SilentlyContinue } catch {}
@@ -120,9 +122,14 @@ try {
   if ($result.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
     throw "Setup failed with exit code $($result.ExitCode)."
   }
-  $metadata = Get-Content -LiteralPath (Join-Path $dir 'resources/stardust-build.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-  if ($metadata.communityVersion -ne ${psLiteral(options.version)}) {
-    throw 'Setup did not install the expected version.'
+  $metadataPath = Join-Path $dir 'resources/stardust-build.json'
+  if (-not (Test-Path -LiteralPath $metadataPath -PathType Leaf)) {
+    throw "Setup did not install into $dir."
+  }
+  $metadata = Get-Content -LiteralPath $metadataPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  $installedVersion = ([string] $metadata.communityVersion).Trim().TrimStart('v')
+  if ($installedVersion -ne $targetVersion) {
+    throw "Setup installed $installedVersion instead of $targetVersion."
   }
   $ready = $false
   Write-UpdateLog 'Installation completed.'

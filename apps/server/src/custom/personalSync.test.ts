@@ -456,4 +456,33 @@ describe("PersonalSyncService encrypted persistence & HTTP routes", () => {
       }).pipe(Effect.provide(envLayer));
     },
   );
+
+  it.effect(
+    "publishes change events to subscribers on persisted writes and stops after unsubscribe",
+    () => {
+      const envLayer = ServerSecretStore.layer.pipe(
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-personal-sync-sub-test-" }),
+        ),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, EffectNodeCrypto.layer)),
+      );
+      return Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const service = yield* makePersonalSyncServiceForDir(config.stateDir);
+        const events: Array<{ readonly version: number; readonly updatedAt: string }> = [];
+        const unsubscribe = service.subscribe((event) => {
+          events.push(event);
+        });
+        yield* service.patchState({ assistantReadWatermarks: { "t-1": 100 } });
+        // No-op write (stale watermark) should not publish.
+        yield* service.patchState({ assistantReadWatermarks: { "t-1": 50 } });
+        expect(events).toHaveLength(1);
+        expect(events[0]?.version).toBe(1);
+
+        unsubscribe();
+        yield* service.patchState({ assistantReadWatermarks: { "t-1": 200 } });
+        expect(events).toHaveLength(1);
+      }).pipe(Effect.provide(envLayer));
+    },
+  );
 });

@@ -3,6 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
+import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
 import { HomeAttentionCard } from "./HomeAttentionCard";
 import { HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
 import { makeThreadShellFixture, makeMagpieQuotaFixture } from "../../test-fixtures";
@@ -32,7 +33,11 @@ vi.mock("react-native", () => ({
   StyleSheet: { hairlineWidth: 0.5 },
   LayoutAnimation: { configureNext: vi.fn(), Presets: { easeInEaseOut: {} } },
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  View: ({ children, style }: { children?: ReactNode; style?: { backgroundColor?: string } }) => (
+    <div style={style?.backgroundColor ? { backgroundColor: style.backgroundColor } : undefined}>
+      {children}
+    </div>
+  ),
   ScrollView: ({ children }: { children?: ReactNode }) => <div data-horizontal>{children}</div>,
   TextInput: ({
     value,
@@ -318,7 +323,16 @@ describe("Account quotas", () => {
   });
 });
 
-vi.mock("../../lib/useGlimmerDepthTokens", () => ({ useGlimmerDepthTokens: () => ({}) }));
+vi.mock("../../lib/useGlimmerDepthTokens", () => ({
+  useGlimmerDepthTokens: () => ({
+    ok: "#10b981",
+    warn: "#f59e0b",
+    bad: "#e11d48",
+    t2: "#6b7280",
+    t3: "#9ca3af",
+    line: "#e5e7eb",
+  }),
+}));
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => harness.canOperate }));
 vi.mock("../../state/threads", () => ({
   threadEnvironment: { respondToApproval: {} },
@@ -468,4 +482,36 @@ describe("Home requests", () => {
     });
     expect(button("Use current")!.disabled).toBe(true);
   });
+});
+
+describe("HomeGlimmerStatusBar connection honesty", () => {
+  it.each(["connecting", "reconnecting"] as const)(
+    "renders amber Reconnecting state instead of red Offline while %s",
+    (connectionState) => {
+      using screen = setup();
+      act(() => {
+        screen.root.render(
+          <HomeGlimmerStatusBar
+            visible
+            appearance="light"
+            selectedEnvironmentId={null}
+            environments={[
+              {
+                environmentId: mac,
+                label: "Mac Mini",
+                connectionState,
+              } as Parameters<typeof HomeGlimmerStatusBar>[0]["environments"][number],
+            ]}
+          />,
+        );
+      });
+      const statusButton = screen.container.querySelector("button")!;
+      expect(statusButton.getAttribute("aria-label")).toBe("Mac Mini, Reconnecting…");
+      expect(statusButton.textContent).toContain("Mac Mini");
+      expect(statusButton.textContent).toContain("Reconnecting…");
+      expect(statusButton.textContent).not.toContain("Offline");
+      const dot = statusButton.querySelector("div") as HTMLElement | null;
+      expect(dot?.style.backgroundColor).toBe("rgb(245, 158, 11)");
+    },
+  );
 });

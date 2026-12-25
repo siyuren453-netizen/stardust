@@ -1191,13 +1191,16 @@ describe("Antigravity subscription limits", () => {
           ],
         );
 
-        // Cached within 45s, invalidated immediately by clear.
-        yield* TestClock.adjust("44 seconds");
+        // Cached for 5 minutes (300s), refreshes once expired, and invalidated immediately by clear.
+        yield* TestClock.adjust("299 seconds");
         expect((yield* usage.probe).unavailable).toBeUndefined();
         expect(cliCalls).toBe(1);
-        yield* usage.clear;
+        yield* TestClock.adjust("2 seconds");
         expect((yield* usage.probe).unavailable).toBeUndefined();
         expect(cliCalls).toBe(2);
+        yield* usage.clear;
+        expect((yield* usage.probe).unavailable).toBeUndefined();
+        expect(cliCalls).toBe(3);
 
         // Native macOS keyring fallback without runCliUsage must never access @napi-rs/keyring.
         const nativeMac = yield* fixture({

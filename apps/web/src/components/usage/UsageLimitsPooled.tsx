@@ -468,6 +468,7 @@ function AccountLimitRowButton({
   const popover = use(SegmentPopoverContext) ?? undefined;
   const payload: SegmentPayload = { account, window, reset, redeem };
   const remaining = remainingPercent(window);
+  const paceLeft = paceRemainingPercent(window, now);
   const tone = quotaRemainingTone(remaining);
   const resetsIn = formatQuotaResetCountdown(window, now, t, "row");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
@@ -526,6 +527,14 @@ function AccountLimitRowButton({
               } as CSSProperties
             }
           />
+          {paceLeft !== null ? (
+            <span
+              aria-hidden
+              data-usage-pace={paceLeft}
+              className="quota-account-pace-tick"
+              style={{ left: `${paceLeft}%` }}
+            />
+          ) : null}
         </span>
         <span
           className={cn(
@@ -1928,6 +1937,7 @@ function HttpQuotaSourceCard({
                     </div>
                     {account.windows.map((window) => {
                       const remaining = remainingPercent(window);
+                      const paceLeft = paceRemainingPercent(window, now);
                       const tone = quotaRemainingTone(remaining);
                       const reset = formatQuotaResetCountdown(window, now, t, "row");
                       return (
@@ -1946,6 +1956,14 @@ function HttpQuotaSourceCard({
                                 width: remaining > 0 ? `max(3px, ${remaining}%)` : "0%",
                               }}
                             />
+                            {paceLeft !== null ? (
+                              <span
+                                aria-hidden
+                                data-usage-pace={paceLeft}
+                                className="quota-account-pace-tick"
+                                style={{ left: `${paceLeft}%` }}
+                              />
+                            ) : null}
                           </span>
                           <span
                             className={cn(

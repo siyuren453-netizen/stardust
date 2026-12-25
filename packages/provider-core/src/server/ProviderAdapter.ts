@@ -775,6 +775,8 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly runtimeConfigRevision?: string;
   /** False keeps conversations alive when the provider cannot restore them after a restart. */
   readonly canResumeAfterRestart?: boolean;
+  /** Optional provider-specific idle timeout override (ms) before releasing an idle session. */
+  readonly idleTimeoutMs?: number;
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;

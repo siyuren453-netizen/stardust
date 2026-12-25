@@ -543,7 +543,12 @@ describe("mobile pixel pet sprites & engine", () => {
   });
 
   it("manages pet switch preferences and guarantees at least one active pet", () => {
+    // Pets are opt-in: a fresh install starts with them off.
+    expect(getPetPreferencesSnapshot().enabled).toBe(false);
+    expect(getPetPreferencesSnapshot().mode).toBe("off");
+    togglePixelPetEnabled();
     expect(getPetPreferencesSnapshot().enabled).toBe(true);
+    expect(getPetPreferencesSnapshot().mode).toBe("vivid");
     togglePixelPetEnabled();
     expect(getPetPreferencesSnapshot().enabled).toBe(false);
     expect(getPetPreferencesSnapshot().mode).toBe("off");

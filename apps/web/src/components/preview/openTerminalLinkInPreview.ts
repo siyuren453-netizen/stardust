@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 
+import { isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
 import { isWebUrl, resolveBrowserLinkTargetPreference } from "~/browser/browserLinkTarget";
 import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
@@ -34,15 +35,25 @@ interface OpenTerminalLinkInPreviewInput<E> {
   readonly forceBrowser: boolean;
 }
 
+function tryParseUrl(value: string): URL | null {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
 export async function openTerminalLinkInPreview<E>(
   input: OpenTerminalLinkInPreviewInput<E>,
 ): Promise<void> {
+  const parsedUrl = isWebUrl(input.url) ? tryParseUrl(input.url) : null;
   const supportsPreview =
     !input.forceBrowser &&
-    isWebUrl(input.url) &&
+    parsedUrl !== null &&
     isPreviewAvailableFor(input.threadRef.environmentId) &&
     input.threadRef.threadId.length > 0 &&
-    (await resolveBrowserLinkTargetPreference()) === "app";
+    (isPrivateNetworkHost(parsedUrl.hostname) ||
+      (await resolveBrowserLinkTargetPreference()) === "app");
 
   if (!supportsPreview) {
     input.fallbackToBrowser();
@@ -52,7 +63,7 @@ export async function openTerminalLinkInPreview<E>(
   const errorContext = {
     environmentId: input.threadRef.environmentId,
     threadId: input.threadRef.threadId,
-    targetOrigin: new URL(input.url).origin,
+    targetOrigin: parsedUrl.origin,
   };
 
   const defaults = await resolveBrowserDefaults();

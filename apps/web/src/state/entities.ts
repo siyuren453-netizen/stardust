@@ -1,4 +1,5 @@
 import { createHandoffSummaryAtom } from "./handoffShellSummary";
+import { sameChatViewProjectionApartFromToolCalls } from "./chatViewToolIsolation";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import type * as DateTime from "effect/DateTime";
@@ -190,12 +191,49 @@ export function useThreadProjection(ref: ScopedThreadRef | null): EnvironmentThr
   );
 }
 
+const chatViewQuietThreadAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  let previous: EnvironmentThreadStructure | null = null;
+  return Atom.make((get) => {
+    const next = get(environmentThreadDetails.quietThreadAtom(ref));
+    if (
+      previous !== null &&
+      next !== null &&
+      sameChatViewProjectionApartFromToolCalls(previous, next)
+    ) {
+      return previous;
+    }
+    previous = next;
+    return next;
+  }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`web-chatview-quiet-thread:${key}`));
+});
+
+const chatViewQuietVisibleTurnItemsAtomFamily = Atom.family((key: string) =>
+  Atom.make(
+    (get): ReadonlyArray<ThreadStructureVisibleTurnItem> =>
+      get(chatViewQuietThreadAtomFamily(key))?.projection.visibleTurnItems ??
+      EMPTY_VISIBLE_TURN_ITEMS,
+  ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`web-chatview-quiet-visible-turn-items:${key}`)),
+);
+
 /** The thread's structure, held through streamed assistant and reasoning text; see ThreadStructure. */
 export function useQuietThreadProjection(
   ref: ScopedThreadRef | null,
 ): EnvironmentThreadStructure | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.quietThreadAtom(ref),
+  );
+}
+
+/**
+ * The thread's structure held through live tool-call updates in addition to streamed text.
+ * ChatView reads this while ThreadTimeline and TaskTrailHost subscribe to live tool items.
+ */
+export function useChatViewQuietProjection(
+  ref: ScopedThreadRef | null,
+): EnvironmentThreadStructure | null {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : chatViewQuietThreadAtomFamily(threadKey(ref)),
   );
 }
 
@@ -282,6 +320,17 @@ export function useQuietThreadVisibleTurnItems(
     ref === null
       ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
       : environmentThreadDetails.quietVisibleTurnItemsAtom(ref),
+  );
+}
+
+/** Visible turn items aligned with useChatViewQuietProjection so tool bursts do not re-render ChatView. */
+export function useChatViewQuietVisibleTurnItems(
+  ref: ScopedThreadRef | null,
+): ReadonlyArray<ThreadStructureVisibleTurnItem> {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
+      : chatViewQuietVisibleTurnItemsAtomFamily(threadKey(ref)),
   );
 }
 

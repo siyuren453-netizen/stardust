@@ -1,7 +1,7 @@
 import type { useFileTransferScreenHeaderContent } from "./FileTransferScreenHeader";
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
 import * as Haptics from "expo-haptics";
+import { useGT } from "gt-react-native";
 import { View, StyleSheet, Platform, Pressable, ScrollView } from "react-native";
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
@@ -20,28 +20,7 @@ import { FILE_TRANSFER_LIST_PAGE_SIZE } from "./fileTransferScreenPresentation";
 import type { useFileTransferScreenData } from "./useFileTransferScreenData";
 import type { createFileTransferScreenActions } from "./createFileTransferScreenActions";
 
-export function fileTransferDownloadsSectionContent({
-  tokens,
-  sharedTopHeader,
-  downloadedFiles,
-  downloadedTotalBytes,
-  downloadsLoading,
-  downloadsError,
-  downloadsActionBusy,
-  clearingDownloads,
-  refreshDownloadedFilesNow,
-  surface,
-  handleClearAllDownloads,
-  downloadSearchDraft,
-  setDownloadSearchDraft,
-  setDownloadsVisibleLimit,
-  downloadCategoryCounts,
-  downloadCategory,
-  setDownloadCategory,
-  downloadsFilterActive,
-  filteredDownloadedFiles,
-  downloadsLoaded,
-}: Pick<
+type DownloadsSectionProps = Pick<
   ReturnType<typeof useFileTransferScreenData>,
   | "downloadedFiles"
   | "downloadedTotalBytes"
@@ -69,8 +48,32 @@ export function fileTransferDownloadsSectionContent({
     readonly sharedTopHeader: ReturnType<
       typeof useFileTransferScreenHeaderContent
     >["sharedTopHeader"];
-  }) {
-  const downloadsHeaderElement = (
+  };
+
+function DownloadsHeader(props: DownloadsSectionProps) {
+  const gt = useGT();
+  const {
+    tokens,
+    sharedTopHeader,
+    downloadedFiles,
+    downloadedTotalBytes,
+    downloadsLoading,
+    downloadsError,
+    downloadsActionBusy,
+    clearingDownloads,
+    refreshDownloadedFilesNow,
+    surface,
+    handleClearAllDownloads,
+    downloadSearchDraft,
+    setDownloadSearchDraft,
+    setDownloadsVisibleLimit,
+    downloadCategoryCounts,
+    downloadCategory,
+    setDownloadCategory,
+    downloadsFilterActive,
+    filteredDownloadedFiles,
+  } = props;
+  return (
     <View className={cn("gap-3", !tokens && "pb-3")}>
       {sharedTopHeader}
       {downloadsError ? (
@@ -81,13 +84,16 @@ export function fileTransferDownloadsSectionContent({
         <View className="flex-row flex-wrap items-center justify-between gap-x-3 rounded-2xl bg-grouped-card px-4 py-1.5">
           {downloadedFiles.length > 0 ? (
             <AppText className="font-t3-semibold text-base tabular-nums text-foreground">
-              {downloadedFiles.length} 个文件 · {formatFileTransferSize(downloadedTotalBytes)}
+              {gt("{count, plural, one {{count} file} other {{count} files}} · {size}", {
+                count: downloadedFiles.length,
+                size: formatFileTransferSize(downloadedTotalBytes),
+              })}
             </AppText>
           ) : null}
           <View className="flex-row flex-wrap items-center gap-1">
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="刷新已下载列表"
+              accessibilityLabel={gt("Refresh downloaded files")}
               disabled={downloadsLoading || clearingDownloads}
               onPress={() => {
                 void Haptics.selectionAsync().catch(() => undefined);
@@ -108,20 +114,19 @@ export function fileTransferDownloadsSectionContent({
             {downloadedFiles.length > 0 ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="清空全部已下载文件"
+                accessibilityLabel={gt("Clear all downloaded files")}
                 disabled={downloadsActionBusy}
                 onPress={handleClearAllDownloads}
                 className="min-h-11 justify-center px-2 active:opacity-65 disabled:opacity-50"
               >
                 <AppText className="text-sm text-danger-foreground">
-                  {clearingDownloads ? "清空中…" : "清空全部"}
+                  {clearingDownloads ? gt("Clearing…") : gt("Clear all")}
                 </AppText>
               </Pressable>
             ) : null}
           </View>
         </View>
       ) : null}
-      {/* Search bar & category filter chips when local files exist */}
       {downloadedFiles.length > 0 ? (
         <View
           className="gap-2.5"
@@ -149,13 +154,13 @@ export function fileTransferDownloadsSectionContent({
               />
             </View>
             <AppTextInput
-              accessibilityLabel="搜索已下载文件"
+              accessibilityLabel={gt("Search downloaded files")}
               value={downloadSearchDraft}
               onChangeText={(value) => {
                 setDownloadSearchDraft(value);
                 setDownloadsVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
               }}
-              placeholder="搜索已下载文件名…"
+              placeholder={gt("Search downloaded filenames…")}
               returnKeyType="search"
               style={[
                 {
@@ -170,7 +175,7 @@ export function fileTransferDownloadsSectionContent({
             {downloadSearchDraft.length > 0 ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="清空已下载搜索"
+                accessibilityLabel={gt("Clear search")}
                 onPress={() => {
                   setDownloadSearchDraft("");
                   setDownloadsVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
@@ -226,54 +231,79 @@ export function fileTransferDownloadsSectionContent({
               : undefined
           }
         >
-          筛选出 {filteredDownloadedFiles.length} / {downloadedFiles.length} 个文件（共{" "}
-          {formatFileTransferSize(computeDownloadedFilesTotalBytes(filteredDownloadedFiles))}）
+          {gt("Showing {shown} / {total} files ({size})", {
+            shown: filteredDownloadedFiles.length,
+            total: downloadedFiles.length,
+            size: formatFileTransferSize(computeDownloadedFilesTotalBytes(filteredDownloadedFiles)),
+          })}
         </AppText>
       ) : null}
     </View>
   );
+}
 
-  const downloadsEmptyElement = !downloadsLoaded ? (
-    downloadsError ? null : (
+function DownloadsEmpty(props: DownloadsSectionProps) {
+  const gt = useGT();
+  const {
+    tokens,
+    downloadsLoaded,
+    downloadsError,
+    downloadedFiles,
+    downloadsFilterActive,
+    surface,
+    setDownloadSearchDraft,
+    setDownloadCategory,
+    setDownloadsVisibleLimit,
+  } = props;
+  if (!downloadsLoaded) {
+    return downloadsError ? null : (
       <View className="items-center justify-center py-10">
         <AppActivityIndicator
           color={tokens?.lampText}
           colorClassName={tokens ? undefined : "accent-primary"}
         />
       </View>
-    )
-  ) : downloadedFiles.length === 0 ? (
-    <View
-      className={cn(
-        "items-center gap-2 px-5 py-10",
-        !tokens && "rounded-2xl border border-border-subtle bg-card",
-      )}
-      style={!tokens ? { borderWidth: StyleSheet.hairlineWidth } : undefined}
-    >
-      <SymbolView
-        name="tray.and.arrow.down"
-        size={24}
-        tintColor={tokens?.t3}
-        tintColorClassName={tokens ? undefined : "accent-icon-muted"}
-      />
-      <AppText
-        textRole="footnote"
-        className={cn("font-t3-semibold", !tokens && "text-foreground")}
-        style={tokens ? { fontSize: 17, color: tokens.t1 } : undefined}
+    );
+  }
+  if (downloadedFiles.length === 0) {
+    return (
+      <View
+        className={cn(
+          "items-center gap-2 px-5 py-10",
+          !tokens && "rounded-2xl border border-border-subtle bg-card",
+        )}
+        style={!tokens ? { borderWidth: StyleSheet.hairlineWidth } : undefined}
       >
-        还没有已下载的文件
-      </AppText>
-      <AppText
-        textRole="caption"
-        className={cn("text-center leading-5", !tokens && "text-foreground-muted")}
-        style={tokens ? { color: tokens.t3 } : undefined}
-      >
-        {Platform.OS === "android"
-          ? "从「电脑文件」或「中转箱」下载后，可在系统下载/Glimmer 中离线打开。"
-          : "从「电脑文件」或「中转箱」下载后，可在这里离线打开或分享。"}
-      </AppText>
-    </View>
-  ) : (
+        <SymbolView
+          name="tray.and.arrow.down"
+          size={24}
+          tintColor={tokens?.t3}
+          tintColorClassName={tokens ? undefined : "accent-icon-muted"}
+        />
+        <AppText
+          textRole="footnote"
+          className={cn("font-t3-semibold", !tokens && "text-foreground")}
+          style={tokens ? { fontSize: 17, color: tokens.t1 } : undefined}
+        >
+          {gt("No downloaded files yet")}
+        </AppText>
+        <AppText
+          textRole="caption"
+          className={cn("text-center leading-5", !tokens && "text-foreground-muted")}
+          style={tokens ? { color: tokens.t3 } : undefined}
+        >
+          {Platform.OS === "android"
+            ? gt(
+                "Files downloaded from Computer files or Inbox can be opened offline in Downloads/Glimmer.",
+              )
+            : gt(
+                "Files downloaded from Computer files or Inbox can be opened or shared offline here.",
+              )}
+        </AppText>
+      </View>
+    );
+  }
+  return (
     <View
       className={cn(
         "items-center gap-2.5 px-5 py-10",
@@ -292,7 +322,7 @@ export function fileTransferDownloadsSectionContent({
         className={cn("font-t3-semibold", !tokens && "text-foreground")}
         style={tokens ? { fontSize: 17, color: tokens.t1 } : undefined}
       >
-        没有匹配的已下载文件
+        {gt("No matching downloaded files")}
       </AppText>
       {downloadsFilterActive ? (
         tokens ? (
@@ -307,12 +337,12 @@ export function fileTransferDownloadsSectionContent({
             style={surface.pillStyle}
           >
             <AppText style={{ fontSize: 13, fontWeight: "500", color: tokens.t1 }}>
-              重置筛选
+              {gt("Reset filters")}
             </AppText>
           </Pressable>
         ) : (
           <Button
-            label="重置筛选"
+            label={gt("Reset filters")}
             tone="secondary"
             size="compact"
             onPress={() => {
@@ -325,6 +355,11 @@ export function fileTransferDownloadsSectionContent({
       ) : null}
     </View>
   );
+}
 
-  return { downloadsHeaderElement, downloadsEmptyElement };
+export function fileTransferDownloadsSectionContent(props: DownloadsSectionProps) {
+  return {
+    downloadsHeaderElement: <DownloadsHeader {...props} />,
+    downloadsEmptyElement: <DownloadsEmpty {...props} />,
+  };
 }

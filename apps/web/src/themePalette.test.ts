@@ -656,10 +656,10 @@ describe("context chip colors", () => {
     }
   });
 
-  it("reads at 5:1 on the default Stardust surfaces as index.css paints them", () => {
+  it("reads at 5:1 on the default Glimmer surfaces including message bubbles", () => {
     const painted = {
-      light: ["#f7f7f8", "#ffffff", "#f2f2f4"],
-      dark: ["#18191c", "#1e1f23", "#27292e"],
+      light: ["#f2f4f7", "#ffffff", "#ebf0f7"],
+      dark: ["#0b0e14", "#161b24", "#1e222a"],
     } as const;
     const properties = new Map<string, string>();
     vi.stubGlobal("window", { localStorage: { getItem: () => null } });

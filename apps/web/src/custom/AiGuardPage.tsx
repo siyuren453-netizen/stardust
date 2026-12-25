@@ -43,7 +43,14 @@ import {
   type GuardAccount,
   type GuardWindow,
 } from "@t3tools/shared/custom/guard";
-import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { PageTopBar } from "../components/shell/PageTopBar";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { Button } from "../components/ui/button";
 import {
@@ -60,7 +67,9 @@ import { ScrollArea } from "../components/ui/scroll-area";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { isElectron } from "../env";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { paceRemainingPercent } from "@t3tools/shared/usageLimits";
 import { useDeadlinePassed } from "../hooks/useDeadline";
+import { useNowMinute } from "../hooks/useNowMinute";
 import { useCustomText } from "./i18n/customText";
 import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { fetchWebCustomApi, resolveWebCustomApiTarget } from "./customHttpClient";
@@ -109,7 +118,37 @@ function useRemaining(w: GuardWindow | undefined) {
   return w ? guardRemaining(w, passed) : null;
 }
 
-function Meter({ remaining: n, label }: { remaining: number | null; label: string }) {
+function guardWindowPaceLeft(
+  w: GuardWindow | undefined,
+  windowDurationMins: number,
+  remaining: number | null,
+  now: number,
+): number | null {
+  if (!w?.resetsAt || remaining === null) return null;
+  const resetAt = Date.parse(w.resetsAt);
+  if (!Number.isFinite(resetAt) || resetAt <= now) return null;
+  return paceRemainingPercent(
+    {
+      id: windowDurationMins === 300 ? "five_hour" : "seven_day",
+      kind: windowDurationMins === 300 ? "session" : "weekly",
+      label: windowDurationMins === 300 ? "5h" : "7d",
+      usedPercent: 100 - remaining,
+      windowDurationMins,
+      resetsAt: w.resetsAt,
+    },
+    now,
+  );
+}
+
+function Meter({
+  remaining: n,
+  label,
+  paceLeft,
+}: {
+  remaining: number | null;
+  label: string;
+  paceLeft?: number | null;
+}) {
   const text = guardText(useLocale());
   return (
     <span className="grid min-w-0 gap-0.5">
@@ -126,13 +165,21 @@ function Meter({ remaining: n, label }: { remaining: number | null; label: strin
         )}
       </span>
       {n !== null ? (
-        <span className="h-1 overflow-hidden rounded-full bg-foreground/8">
+        <span className="relative h-1 rounded-full bg-foreground/8">
           <span
             className={
               "block h-full rounded-full " + (n <= 10 ? "bg-destructive" : "bg-(--glimmer-ok)")
             }
             style={{ width: n + "%" }}
           />
+          {paceLeft !== null && paceLeft !== undefined ? (
+            <span
+              aria-hidden
+              data-usage-pace={paceLeft}
+              className="pointer-events-none absolute top-1/2 h-2.5 w-[1.5px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground ring-1 ring-card"
+              style={{ left: `${paceLeft}%` }}
+            />
+          ) : null}
         </span>
       ) : null}
     </span>
@@ -188,6 +235,10 @@ function AccountRow({ account: a, c, data, state }: Controls & { account: GuardA
       : (issue?.label ?? "");
   const five = useRemaining(a.five);
   const week = useRemaining(a.week);
+  const nowMinute = useNowMinute();
+  const now = Date.parse(`${nowMinute}:00Z`);
+  const fivePace = guardWindowPaceLeft(a.five, 300, five, now);
+  const weekPace = guardWindowPaceLeft(a.week, 10080, week, now);
   const { five: shortWindow, week: longWindow, ...details } = a;
   const rows = open
     ? accountDetails(
@@ -231,10 +282,12 @@ function AccountRow({ account: a, c, data, state }: Controls & { account: GuardA
           </span>
           {a.five || a.week ? (
             <span className="grid grid-cols-2 items-center gap-4 @xl/guard:gap-6">
-              {a.five ? <Meter label={text("5 hours")} remaining={five} /> : null}
+              {a.five ? (
+                <Meter label={text("5 hours")} remaining={five} paceLeft={fivePace} />
+              ) : null}
               {a.week ? (
                 <span className="col-start-2">
-                  <Meter label={text("7 days")} remaining={week} />
+                  <Meter label={text("7 days")} remaining={week} paceLeft={weekPace} />
                 </span>
               ) : null}
             </span>
@@ -757,15 +810,23 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
                     onChange={(e) => update(f.key, String(e.target.checked))}
                   />
                 ) : f.options ? (
-                  <select
-                    className={fieldClass}
+                  <Select
                     value={fields[f.key] ?? f.options[0]}
-                    onChange={(e) => update(f.key, e.target.value)}
+                    onValueChange={(value) => {
+                      if (value !== null) update(f.key, value);
+                    }}
                   >
-                    {f.options.map((v) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
+                    <SelectTrigger size="sm" aria-label={f.label}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {f.options.map((v) => (
+                        <SelectItem key={v} value={v}>
+                          {v}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
                 ) : (
                   <input
                     ref={f.autoComplete === "current-password" ? passwordRef : undefined}
@@ -957,23 +1018,27 @@ export function AiGuardPage() {
   const id = selection ?? primaryEnvironmentId ?? allTargets[0]?.environmentId ?? null;
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
-      <WorkspacePageHeader electron={isElectron} className="border-b">
-        <h1 className="text-sm font-medium">{t("AI Guard")}</h1>
-        {allTargets.length > 1 ? (
-          <select
-            className="max-w-48 rounded-md bg-transparent text-xs text-muted-foreground [-webkit-app-region:no-drag]"
-            aria-label={text("Computer")}
-            value={id ?? ""}
-            onChange={(e) => select(EnvironmentId.make(e.target.value))}
-          >
-            {allTargets.map((x) => (
-              <option value={x.environmentId} key={x.environmentId}>
-                {x.label}
-              </option>
-            ))}
-          </select>
-        ) : null}
-      </WorkspacePageHeader>
+      <PageTopBar
+        title={t("AI Guard")}
+        actions={
+          allTargets.length > 1 ? (
+            <Select value={id} onValueChange={(value) => select(value)}>
+              <SelectTrigger size="xs" variant="ghost" aria-label={text("Computer")}>
+                <SelectValue>
+                  {allTargets.find((target) => target.environmentId === id)?.label}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {allTargets.map((target) => (
+                  <SelectItem key={target.environmentId} value={target.environmentId}>
+                    {target.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          ) : null
+        }
+      />
       {isGuardHost() ? (
         <GuardContent
           key={id}

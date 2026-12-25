@@ -6,6 +6,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
+import { it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as MailButlerService from "./mailButlerService.ts";
@@ -19,7 +20,7 @@ function route(mode: "missing" | "read" | "operate" | "cookie" = "operate") {
     detail: () => Effect.succeed(result),
     sync: () => Effect.succeed(result),
     action: () => Effect.succeed(result),
-  } as MailButlerService.MailButlerService;
+  } as unknown as MailButlerService.MailButlerService;
   const auth = Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
     authenticateHttpRequest: () =>
       mode === "missing"
@@ -118,4 +119,42 @@ describe("mail-butler custom route", () => {
       await dispose();
     }
   });
+  it("broadcasts SSE change events on successful sync and action, and stays silent on read/error", async () => {
+    const events: MailButlerService.MailButlerChangeEvent[] = [];
+    const unsubscribe = MailButlerService.subscribeMailButlerChanges((event) => {
+      events.push(event);
+    });
+    try {
+      expect((await post("status", "operate", {})).status).toBe(200);
+      expect(events).toEqual([]);
+      expect((await post("sync", "operate", { accountId: "acc-1" })).status).toBe(200);
+      expect(
+        (await post("action", "operate", { accountId: "acc-1", uids: ["42"], action: "read" }))
+          .status,
+      ).toBe(200);
+      expect(events).toMatchObject([
+        { operation: "sync", accountId: "acc-1" },
+        { operation: "action", accountId: "acc-1", action: "read" },
+      ]);
+    } finally {
+      unsubscribe();
+    }
+  });
+  effectIt.effect("notifies onChange listeners from MailButlerService sync and action", () =>
+    Effect.gen(function* () {
+      const serviceEvents: MailButlerService.MailButlerChangeEvent[] = [];
+      const localService = MailButlerService.makeService({
+        runner: (async () => ({ stdout: JSON.stringify({ ok: true }), stderr: "" })) as never,
+        onChange: (event) => {
+          serviceEvents.push(event);
+        },
+      });
+      yield* localService.sync({ accountId: "acc-2" });
+      yield* localService.action({ accountId: "acc-2", uids: ["7"], action: "flag" });
+      expect(serviceEvents).toMatchObject([
+        { operation: "sync", accountId: "acc-2" },
+        { operation: "action", accountId: "acc-2", action: "flag" },
+      ]);
+    }),
+  );
 });

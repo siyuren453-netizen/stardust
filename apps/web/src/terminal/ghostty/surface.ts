@@ -1154,6 +1154,8 @@ export class GhosttyTerminalSurface {
     }
     this.removeEvents();
     this.core.dispose();
+    this.canvas.width = 0;
+    this.canvas.height = 0;
     if (
       this.canvas.parentElement === this.mount ||
       this.input.parentElement === this.mount ||

@@ -16,7 +16,6 @@ import {
   SearchIcon,
   ServerIcon,
   SlidersHorizontalIcon,
-  XIcon,
 } from "lucide-react";
 import { memo, use, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
@@ -157,7 +156,7 @@ function TallyFilterButton({
       data-kpi-filter={filterKey}
       data-kpi-tone={tone}
       onClick={onClick}
-      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-stardust-body whitespace-nowrap text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:outline-ring aria-pressed:bg-foreground/8 aria-pressed:font-medium aria-pressed:text-foreground"
+      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs whitespace-nowrap text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:outline-ring aria-pressed:bg-(--glimmer-accent-soft) aria-pressed:font-medium aria-pressed:text-(--glimmer-lamp-text)"
     >
       {label}
       <span
@@ -257,7 +256,6 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
   const [sessionTimeRange, setSessionTimeRange] = useState<PanoramicTimeRange>("all");
   const [selectedAgentId, setSelectedAgentId] = useState<string>(ALL_AGENTS_VALUE);
   const [sessionIncludeArchived, setSessionIncludeArchived] = useState(false);
-  const [compactFiltersOpen, setCompactFiltersOpen] = useState(false);
   const [sessionStatusFilter, setSessionStatusFilter] = useState<PanoramicBucketFilter>("all");
   const [sessionQuery, setSessionQuery] = useState("");
 
@@ -761,7 +759,6 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                     aria-selected={selected}
                     onClick={() => {
                       setActiveTab(tab.id);
-                      setCompactFiltersOpen(false);
                       setNowMs(Date.now());
                     }}
                     className={cn(
@@ -813,7 +810,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
               ) : null}
               {activeTab !== "swarm" ? (
                 <>
-                  <div className="hidden w-44 items-center gap-1.5 @min-[48rem]/panoramic:flex">
+                  <div className="flex w-24 items-center gap-1.5 @min-[48rem]/panoramic:w-44">
                     <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                     <Input
                       size="compact"
@@ -824,23 +821,114 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                           ? setSessionQuery(event.target.value)
                           : setAssistantQuery(event.target.value)
                       }
-                      placeholder={t("Search sessions placeholder")}
-                      aria-label={t("Search sessions placeholder")}
+                      placeholder={
+                        activeTab === "sessions"
+                          ? t("Search sessions placeholder")
+                          : t("Search assistants placeholder")
+                      }
+                      aria-label={
+                        activeTab === "sessions"
+                          ? t("Search sessions placeholder")
+                          : t("Search assistants placeholder")
+                      }
                     />
                   </div>
-                  <Button
-                    size="icon-sm"
-                    variant={
-                      (activeTab === "sessions" ? hasSessionFilter : hasAssistantFilter)
-                        ? "secondary"
-                        : "ghost-muted"
-                    }
-                    aria-label={t("Filters")}
-                    aria-expanded={compactFiltersOpen}
-                    onClick={() => setCompactFiltersOpen((open) => !open)}
-                  >
-                    <SlidersHorizontalIcon aria-hidden />
-                  </Button>
+                  <Popover key={activeTab}>
+                    <PopoverTrigger
+                      render={
+                        <Button
+                          size="icon-sm"
+                          variant={
+                            (activeTab === "sessions" ? hasSessionFilter : hasAssistantFilter)
+                              ? "secondary"
+                              : "ghost-muted"
+                          }
+                          aria-label={t("Filters")}
+                        >
+                          <SlidersHorizontalIcon aria-hidden />
+                        </Button>
+                      }
+                    />
+                    {activeTab === "sessions" && sessionsData ? (
+                      <PopoverPopup align="end" padding="compact" width="sm">
+                        <div className="flex flex-col gap-2.5">
+                          <div className="flex flex-col gap-1">
+                            <span className="px-1 text-2xs font-medium text-muted-foreground">
+                              {t("Filter by agent")}
+                            </span>
+                            <Select
+                              value={selectedAgentId}
+                              onValueChange={(value) =>
+                                setSelectedAgentId(value ?? ALL_AGENTS_VALUE)
+                              }
+                            >
+                              <SelectTrigger size="xs" aria-label={t("Filter by agent")}>
+                                <LayersIcon className="size-3.5 shrink-0 opacity-75" aria-hidden />
+                                <SelectValue>{selectedAgentLabel}</SelectValue>
+                              </SelectTrigger>
+                              <SelectPopup>
+                                <SelectItem value={ALL_AGENTS_VALUE}>{t("All agents")}</SelectItem>
+                                {sessionsData.agentOptions.map((option) => (
+                                  <SelectItem key={option.id} value={option.id}>
+                                    {option.label} ({option.count})
+                                  </SelectItem>
+                                ))}
+                              </SelectPopup>
+                            </Select>
+                          </div>
+
+                          <FilterCheckbox
+                            checked={sessionIncludeArchived}
+                            label={t("Include archived")}
+                            onCheckedChange={setSessionIncludeArchived}
+                          />
+
+                          {hasSessionFilter ? (
+                            <div className="border-t border-(--glimmer-line) pt-2">
+                              <Button
+                                size="xs"
+                                variant="ghost-muted"
+                                onClick={handleResetSessionFilters}
+                              >
+                                {t("Clear filters")}
+                              </Button>
+                            </div>
+                          ) : null}
+                        </div>
+                      </PopoverPopup>
+                    ) : (
+                      <PopoverPopup align="end" padding="compact" width="sm">
+                        <div className="flex flex-col gap-1">
+                          <FilterCheckbox
+                            checked={includeAssistantChats}
+                            label={t("Include assistant chats")}
+                            onCheckedChange={setIncludeAssistantChats}
+                          />
+                          <FilterCheckbox
+                            checked={includeIdleAssistants}
+                            label={t("Include idle assistants")}
+                            onCheckedChange={setIncludeIdleAssistants}
+                          />
+                          <FilterCheckbox
+                            checked={assistantIncludeArchived}
+                            label={t("Include archived")}
+                            onCheckedChange={setAssistantIncludeArchived}
+                          />
+                          {hasAssistantFilter ? (
+                            <div className="mt-1 border-t border-(--glimmer-line) pt-2">
+                              <Button
+                                size="xs"
+                                variant="ghost-muted"
+                                onClick={handleResetAssistantFilters}
+                              >
+                                {t("Clear filters")}
+                              </Button>
+                            </div>
+                          ) : null}
+                        </div>
+                      </PopoverPopup>
+                    )}
+                  </Popover>
                   <Button
                     size="icon-sm"
                     variant="ghost-muted"
@@ -864,18 +952,12 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
 
         {activeTab === "sessions" && sessionsData ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
-            {/* Layer 2: Compact filter pills + segmented control & search */}
-            <div
-              className={cn(
-                "flex shrink-0 flex-col gap-1.5 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-3 py-1.5 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32",
-                !compactFiltersOpen && "hidden",
-              )}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="shrink-0 border-b border-(--glimmer-line) px-3 py-1.5">
+              <div className="flex items-center justify-between gap-2 overflow-x-auto [scrollbar-width:none]">
                 <div
                   role="group"
                   aria-label={t("Filter by status")}
-                  className="flex min-w-0 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  className="flex shrink-0 items-center gap-1.5"
                 >
                   <TallyFilterButton
                     filterKey="all"
@@ -917,7 +999,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                   />
                 </div>
 
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <div
                     role="group"
                     aria-label={t("Grouping mode")}
@@ -971,97 +1053,6 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                         ))}
                       </SelectPopup>
                     </Select>
-                  </div>
-
-                  <Popover>
-                    <PopoverTrigger
-                      render={
-                        <Button
-                          size="xs"
-                          variant={sessionPopoverFilterCount > 0 ? "secondary" : "ghost-muted"}
-                        >
-                          <SlidersHorizontalIcon />
-                          <span>{t("Filters")}</span>
-                          {sessionPopoverFilterCount > 0 ? (
-                            <span className="glimmer-num">({sessionPopoverFilterCount})</span>
-                          ) : null}
-                        </Button>
-                      }
-                    />
-                    <PopoverPopup align="end" padding="compact" width="sm">
-                      <div className="flex flex-col gap-2.5">
-                        <div className="flex flex-col gap-1">
-                          <span className="px-1 text-2xs font-medium text-muted-foreground">
-                            {t("Filter by agent")}
-                          </span>
-                          <Select
-                            value={selectedAgentId}
-                            onValueChange={(value) => setSelectedAgentId(value ?? ALL_AGENTS_VALUE)}
-                          >
-                            <SelectTrigger size="xs" aria-label={t("Filter by agent")}>
-                              <LayersIcon className="size-3.5 shrink-0 opacity-75" aria-hidden />
-                              <SelectValue>{selectedAgentLabel}</SelectValue>
-                            </SelectTrigger>
-                            <SelectPopup>
-                              <SelectItem value={ALL_AGENTS_VALUE}>{t("All agents")}</SelectItem>
-                              {sessionsData.agentOptions.map((option) => (
-                                <SelectItem key={option.id} value={option.id}>
-                                  {option.label} ({option.count})
-                                </SelectItem>
-                              ))}
-                            </SelectPopup>
-                          </Select>
-                        </div>
-
-                        <FilterCheckbox
-                          checked={sessionIncludeArchived}
-                          label={t("Include archived")}
-                          onCheckedChange={setSessionIncludeArchived}
-                        />
-
-                        {hasSessionFilter ? (
-                          <div className="border-t border-(--glimmer-line) pt-2">
-                            <Button
-                              size="xs"
-                              variant="ghost-muted"
-                              onClick={handleResetSessionFilters}
-                            >
-                              {t("Clear filters")}
-                            </Button>
-                          </div>
-                        ) : null}
-                      </div>
-                    </PopoverPopup>
-                  </Popover>
-
-                  {hasSessionFilter ? (
-                    <Button size="xs" variant="ghost-muted" onClick={handleResetSessionFilters}>
-                      {t("Clear filters")}
-                    </Button>
-                  ) : null}
-
-                  <div className="flex w-full items-center gap-1.5 sm:w-40 lg:w-48">
-                    <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                    <div className="relative min-w-0 flex-1">
-                      <Input
-                        size="compact"
-                        type="search"
-                        value={sessionQuery}
-                        onChange={(event) => setSessionQuery(event.target.value)}
-                        placeholder={t("Search sessions placeholder")}
-                        aria-label={t("Search sessions placeholder")}
-                      />
-                      {sessionQuery.length > 0 ? (
-                        <button
-                          type="button"
-                          aria-label={t("Clear search")}
-                          onClick={() => setSessionQuery("")}
-                          className="absolute top-1/2 right-1.5 z-10 inline-flex size-5 min-h-0 min-w-0 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
-                        >
-                          <XIcon className="size-3" />
-                        </button>
-                      ) : null}
-                    </div>
                   </div>
                 </div>
               </div>
@@ -1139,18 +1130,12 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
           </div>
         ) : activeTab === "assistants" && assistantsData ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
-            {/* Layer 2: Compact filter pills + filter controls */}
-            <div
-              className={cn(
-                "flex shrink-0 flex-col gap-1.5 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-3 py-1.5 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32",
-                !compactFiltersOpen && "hidden",
-              )}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="shrink-0 border-b border-(--glimmer-line) px-3 py-1.5">
+              <div className="flex items-center justify-between gap-2 overflow-x-auto [scrollbar-width:none]">
                 <div
                   role="group"
                   aria-label={t("Filter by status")}
-                  className="flex min-w-0 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  className="flex shrink-0 items-center gap-1.5"
                 >
                   <TallyFilterButton
                     filterKey="all"
@@ -1192,7 +1177,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                   />
                 </div>
 
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <div className="shrink-0">
                     <Select
                       value={assistantTimeRange}
@@ -1215,83 +1200,6 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                         ))}
                       </SelectPopup>
                     </Select>
-                  </div>
-
-                  <Popover>
-                    <PopoverTrigger
-                      render={
-                        <Button
-                          size="xs"
-                          variant={assistantPopoverFilterCount > 0 ? "secondary" : "ghost-muted"}
-                        >
-                          <SlidersHorizontalIcon />
-                          <span>{t("Filters")}</span>
-                          {assistantPopoverFilterCount > 0 ? (
-                            <span className="glimmer-num">({assistantPopoverFilterCount})</span>
-                          ) : null}
-                        </Button>
-                      }
-                    />
-                    <PopoverPopup align="end" padding="compact" width="sm">
-                      <div className="flex flex-col gap-1">
-                        <FilterCheckbox
-                          checked={includeAssistantChats}
-                          label={t("Include assistant chats")}
-                          onCheckedChange={setIncludeAssistantChats}
-                        />
-                        <FilterCheckbox
-                          checked={includeIdleAssistants}
-                          label={t("Include idle assistants")}
-                          onCheckedChange={setIncludeIdleAssistants}
-                        />
-                        <FilterCheckbox
-                          checked={assistantIncludeArchived}
-                          label={t("Include archived")}
-                          onCheckedChange={setAssistantIncludeArchived}
-                        />
-                        {hasAssistantFilter ? (
-                          <div className="mt-1 border-t border-(--glimmer-line) pt-2">
-                            <Button
-                              size="xs"
-                              variant="ghost-muted"
-                              onClick={handleResetAssistantFilters}
-                            >
-                              {t("Clear filters")}
-                            </Button>
-                          </div>
-                        ) : null}
-                      </div>
-                    </PopoverPopup>
-                  </Popover>
-
-                  {hasAssistantFilter ? (
-                    <Button size="xs" variant="ghost-muted" onClick={handleResetAssistantFilters}>
-                      {t("Clear filters")}
-                    </Button>
-                  ) : null}
-
-                  <div className="flex w-full items-center gap-1.5 sm:w-40 lg:w-48">
-                    <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                    <div className="relative min-w-0 flex-1">
-                      <Input
-                        size="compact"
-                        type="search"
-                        value={assistantQuery}
-                        onChange={(event) => setAssistantQuery(event.target.value)}
-                        placeholder={t("Search assistants placeholder")}
-                        aria-label={t("Search assistants placeholder")}
-                      />
-                      {assistantQuery.length > 0 ? (
-                        <button
-                          type="button"
-                          aria-label={t("Clear search")}
-                          onClick={() => setAssistantQuery("")}
-                          className="absolute top-1/2 right-1.5 z-10 inline-flex size-5 min-h-0 min-w-0 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
-                        >
-                          <XIcon className="size-3" />
-                        </button>
-                      ) : null}
-                    </div>
                   </div>
                 </div>
               </div>

@@ -21,10 +21,13 @@ describe("primary activity rail", () => {
     );
 
     const main = screen.container.querySelector('[data-primary-nav-section="main"]')!;
+    expect(main.scrollHeight).toBeLessThanOrEqual(main.clientHeight);
     const labels = Array.from(main.querySelectorAll("a, button"), (item) => item.textContent);
     expect(labels).toEqual(["会话", "助手", "互传", "额度", "邮箱", "守卫"]);
     expect(main.querySelector('[data-activity-rail-item="mail"]')).not.toBeNull();
-    expect(main.querySelector('[data-activity-rail-item="guard"]')).not.toBeNull();
+    expect(
+      main.querySelector('[data-activity-rail-item="guard"]')?.getAttribute("aria-current"),
+    ).toBe("page");
     await screen.getByRole("button", { name: "更多" }).click();
     expect(
       document.querySelector('[data-primary-nav-section="more"] [data-activity-rail-item="guard"]'),

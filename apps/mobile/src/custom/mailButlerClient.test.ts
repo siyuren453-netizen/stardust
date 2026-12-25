@@ -5,6 +5,7 @@ vi.mock("./customHttp", () => ({ fetchCustomApi }));
 
 import {
   applyMailButlerAction,
+  buildMailButlerAttachmentPath,
   formatMailReference,
   getMailButlerDetail,
   getMailButlerMessages,
@@ -229,5 +230,30 @@ describe("mailButlerClient", () => {
     expect(await translateMailDetail(connection, one, "en")).toBe(await retry);
     await translateMailDetail(connection, { ...one, uid: "newest" }, "en");
     expect(await translateMailDetail(connection, one, "en")).not.toBe(await retry);
+  });
+
+  it("builds attachment download paths matching the backend contract", () => {
+    expect(
+      buildMailButlerAttachmentPath({
+        accountId: "acc-1",
+        uid: "42",
+        folder: "inbox",
+        index: 0,
+        download: false,
+      }),
+    ).toBe(
+      "/api/custom/mail-butler/attachment?accountId=acc-1&uid=42&folder=inbox&index=0&download=0",
+    );
+    expect(
+      buildMailButlerAttachmentPath({
+        accountId: "acc-1",
+        uid: "42",
+        folder: "bills",
+        index: 2,
+        download: true,
+      }),
+    ).toBe(
+      "/api/custom/mail-butler/attachment?accountId=acc-1&uid=42&folder=bills&index=2&download=1",
+    );
   });
 });

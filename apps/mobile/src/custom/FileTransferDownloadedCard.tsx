@@ -1,6 +1,5 @@
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
-
 import { Image } from "expo-image";
+import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, Platform, View, StyleSheet } from "react-native";
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
@@ -17,13 +16,14 @@ function LocalImageThumbnail(props: {
   readonly file: DownloadedMobileFile;
   readonly onPreviewImage: (file: DownloadedMobileFile) => void;
 }) {
+  const gt = useGT();
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const failed = failedUri === props.file.localUri;
 
   return (
     <Pressable
       accessibilityRole="imagebutton"
-      accessibilityLabel={`预览图片 ${props.file.name}`}
+      accessibilityLabel={gt("Preview image {name}", { name: props.file.name })}
       onPress={() => props.onPreviewImage(props.file)}
       className="h-[52px] w-[52px] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-subtle active:opacity-80"
     >
@@ -42,13 +42,6 @@ function LocalImageThumbnail(props: {
   );
 }
 
-function downloadedFileLocationLabel(file: DownloadedMobileFile): string | null {
-  if (file.storageLocation === "public-downloads") return "系统下载/Glimmer";
-  if (file.storageLocation === "legacy-cache") return "旧缓存";
-  if (Platform.OS === "android") return "应用内历史";
-  return null;
-}
-
 export function DownloadedFileCard(props: {
   readonly file: DownloadedMobileFile;
   readonly isFirst: boolean;
@@ -62,6 +55,7 @@ export function DownloadedFileCard(props: {
   readonly onShare: (file: DownloadedMobileFile) => void;
   readonly onDelete: (file: DownloadedMobileFile) => void;
 }) {
+  const gt = useGT();
   const { file } = props;
   const timeText =
     file.downloadedAtMs > 0 ? formatHostFsModifiedTime(file.downloadedAtMs, props.nowMs) : "";
@@ -69,9 +63,20 @@ export function DownloadedFileCard(props: {
   const sizeText = formatFileTransferSize(file.sizeBytes);
   const apkInstallable = isAndroidApkFile(file.fileName);
   const isAndroid = Platform.OS === "android";
-  const locationLabel = downloadedFileLocationLabel(file);
+  const locationLabel =
+    file.storageLocation === "public-downloads"
+      ? gt("Downloads/Glimmer")
+      : file.storageLocation === "legacy-cache"
+        ? gt("Legacy cache")
+        : Platform.OS === "android"
+          ? gt("App history")
+          : null;
   const iconName = downloadedFileIconName(file);
-  const primaryAction = apkInstallable ? "安装" : isAndroid ? "打开" : "打开或分享";
+  const primaryAction = apkInstallable
+    ? gt("Install")
+    : isAndroid
+      ? gt("Open", { $context: "verb, opens a file" })
+      : gt("Open or share");
   const disabled = props.busy || props.deleting;
   const details = [sourceLabel, sizeText, timeText, locationLabel].filter(Boolean).join(" · ");
 
@@ -88,7 +93,7 @@ export function DownloadedFileCard(props: {
       ) : null}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${primaryAction} ${file.name}，${details}`}
+        accessibilityLabel={`${primaryAction} ${file.name}, ${details}`}
         accessibilityState={{ disabled, busy: props.opening }}
         disabled={disabled}
         onPress={() => props.onOpenOrShare(file)}
@@ -124,8 +129,8 @@ export function DownloadedFileCard(props: {
       ) : (
         <Menu
           actions={[
-            ...(isAndroid ? [{ id: "share", title: "分享", attributes: { disabled } }] : []),
-            { id: "delete", title: "删除", attributes: { destructive: true, disabled } },
+            ...(isAndroid ? [{ id: "share", title: gt("Share"), attributes: { disabled } }] : []),
+            { id: "delete", title: gt("Delete"), attributes: { destructive: true, disabled } },
           ]}
           onPressAction={({ nativeEvent }) => {
             if (disabled) return;
@@ -135,7 +140,7 @@ export function DownloadedFileCard(props: {
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`更多操作，${file.name}`}
+            accessibilityLabel={gt("More actions for {name}", { name: file.name })}
             className="h-11 w-11 items-center justify-center"
           >
             <SymbolView name="ellipsis" size={19} tintColorClassName="accent-icon-muted" />

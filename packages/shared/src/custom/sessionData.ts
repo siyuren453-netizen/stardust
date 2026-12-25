@@ -64,9 +64,25 @@ export interface SessionDataThread {
 }
 
 export interface SessionDataOverview {
+  readonly heavyDataDir?: {
+    readonly configuredPath: string | null;
+    readonly activePath: string | null;
+    readonly mounted: boolean;
+    readonly warning: string | null;
+  };
+  readonly reclaimScheduled?: boolean;
   readonly scannedAt: string;
   readonly totalBytes: number;
   readonly database: {
+    readonly breakdown?: {
+      readonly turnItemsBytes: number;
+      readonly nodesBytes: number;
+      readonly eventsBytes: number;
+      readonly legacyEventsBytes: number;
+      readonly messagesBytes: number;
+      readonly indexesBytes: number;
+      readonly freelistBytes: number;
+    };
     readonly fileBytes: number;
     readonly walBytes: number;
     readonly reclaimableBytes: number;

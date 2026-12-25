@@ -366,3 +366,159 @@ it.effect(
       assert.equal(resumed, 1);
     }),
 );
+
+it.effect(
+  "mayStart resolves multi-level subagent lineage via primary-key lookups without scanning threads",
+  () =>
+    Effect.gen(function* () {
+      const { layer: sqlite } = yield* Effect.promise(
+        () => import("@t3tools/shared/nodeSqliteClient"),
+      );
+      const Sql = yield* Effect.promise(() => import("effect/sql/SqlClient"));
+      const Statement = yield* Effect.promise(() => import("effect/sql/Statement"));
+      const Guard = yield* Effect.promise(() => import("./ClaudeUsageProtection.ts"));
+      const Settings = yield* Effect.promise(() => import("../serverSettings.ts"));
+      const Registry = yield* Effect.promise(() => import("../provider/ProviderRegistry.ts"));
+      const NodeServices = yield* Effect.promise(
+        () => import("@effect/platform-node/NodeServices"),
+      );
+      const TestClock = yield* Effect.promise(() => import("effect/testing/TestClock"));
+      yield* TestClock.setTime(now);
+      const providers = Layer.mock(Registry.ProviderRegistry)({
+        getProviders: Effect.succeed([
+          {
+            instanceId: ProviderInstanceId.make("p"),
+            usageLimits: limits(10),
+          } as import("@t3tools/contracts").ServerProvider,
+        ]),
+        refreshUsageLimits: Effect.succeed([]),
+      });
+      const db = sqlite({ filename: ":memory:" });
+      const settings = Settings.layerTest({
+        providerInstances: {
+          [ProviderInstanceId.make("p")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            config: { homePath: "/account/pk", usageProtection: true },
+          },
+        },
+      });
+      const env = Layer.mergeAll(db, settings, providers, NodeServices.layer);
+      yield* Effect.gen(function* () {
+        const sql = yield* Sql.SqlClient;
+        const guard = yield* Guard.ClaudeUsageProtection;
+        yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT PRIMARY KEY, payload_json TEXT, deleted_at TEXT, archived_at TEXT)`;
+        yield* sql`CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT, run_id TEXT, provider_instance_id TEXT, status TEXT, requested_at TEXT, payload_json TEXT)`;
+        for (let i = 0; i < 100; i += 1) {
+          yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES(${`unrelated-${i}`},'{}',NULL,NULL)`;
+        }
+        yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES('parent','{}',NULL,NULL)`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES('child',${JSON.stringify({ lineage: { relationshipToParent: "subagent", parentThreadId: "parent" } })},NULL,NULL)`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES('nested',${JSON.stringify({ lineage: { relationshipToParent: "subagent", parentThreadId: "child" } })},NULL,NULL)`;
+
+        // With no active work on the account, mayStart returns true after only the active-work query (never calls loadParents).
+        const idleStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        const observeIdle: import("effect/sql/Statement").Transformer = (statement) => {
+          idleStatements.push(statement.compile());
+          return Effect.succeed(statement);
+        };
+        assert.equal(
+          yield* guard
+            .mayStart(ThreadId.make("nested"), "p")
+            .pipe(Effect.provideService(Statement.CurrentTransformer, observeIdle)),
+          true,
+        );
+        assert.equal(idleStatements.length, 1);
+        assert.isFalse(idleStatements[0]![0].includes("WHERE thread_id IN"));
+
+        // With parent waiting, nested child is permitted via iterative PK lookups only (no full thread scan).
+        yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES('parent','r-parent','p','waiting','1','{}')`;
+        const observed: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        const observeActive: import("effect/sql/Statement").Transformer = (statement) => {
+          observed.push(statement.compile());
+          return Effect.succeed(statement);
+        };
+        assert.equal(
+          yield* guard
+            .mayStart(ThreadId.make("nested"), "p")
+            .pipe(Effect.provideService(Statement.CurrentTransformer, observeActive)),
+          true,
+        );
+        const parentQueries = observed.filter(([query]) => query.includes("WHERE thread_id IN"));
+        assert.isAbove(parentQueries.length, 0);
+        for (const [query, params] of observed) {
+          const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
+          assert.isFalse(
+            plan.some((entry) => entry.detail.includes("SCAN orchestration_v2_projection_threads")),
+            JSON.stringify(plan),
+          );
+        }
+      }).pipe(Effect.provide(Layer.provideMerge(Guard.layer, env)));
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "guard.refresh uses lightweight refreshUsageLimits only when protected accounts have active work and obeys cooldown",
+  () =>
+    Effect.gen(function* () {
+      const { layer: sqlite } = yield* Effect.promise(
+        () => import("@t3tools/shared/nodeSqliteClient"),
+      );
+      const Sql = yield* Effect.promise(() => import("effect/sql/SqlClient"));
+      const Guard = yield* Effect.promise(() => import("./ClaudeUsageProtection.ts"));
+      const Settings = yield* Effect.promise(() => import("../serverSettings.ts"));
+      const Registry = yield* Effect.promise(() => import("../provider/ProviderRegistry.ts"));
+      const NodeServices = yield* Effect.promise(
+        () => import("@effect/platform-node/NodeServices"),
+      );
+      const TestClock = yield* Effect.promise(() => import("effect/testing/TestClock"));
+      yield* TestClock.setTime(now);
+      let refreshCalls = 0;
+      const providers = Layer.mock(Registry.ProviderRegistry)({
+        getProviders: Effect.succeed([
+          {
+            instanceId: ProviderInstanceId.make("p"),
+            usageLimits: limits(10),
+          } as import("@t3tools/contracts").ServerProvider,
+        ]),
+        refreshInstance: () => Effect.die("must not call heavy refreshInstance"),
+        refreshUsageLimits: Effect.sync(() => {
+          refreshCalls += 1;
+          return [];
+        }),
+      });
+      const db = sqlite({ filename: ":memory:" });
+      const settings = Settings.layerTest({
+        providerInstances: {
+          [ProviderInstanceId.make("p")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            config: { homePath: "/account/light", usageProtection: true },
+          },
+        },
+      });
+      const env = Layer.mergeAll(db, settings, providers, NodeServices.layer);
+      yield* Effect.gen(function* () {
+        const sql = yield* Sql.SqlClient;
+        const guard = yield* Guard.ClaudeUsageProtection;
+        yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT PRIMARY KEY, payload_json TEXT, deleted_at TEXT, archived_at TEXT)`;
+        yield* sql`CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT, run_id TEXT, provider_instance_id TEXT, status TEXT, requested_at TEXT, payload_json TEXT)`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES('a','{}',NULL,NULL)`;
+
+        // Idle: no protected account has active/queued work -> skip refreshUsageLimits.
+        yield* guard.refresh;
+        assert.equal(refreshCalls, 0);
+
+        // Active run on protected account -> refreshes once and respects 60s cooldown.
+        yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES('a','ra','p','running','1','{}')`;
+        yield* guard.refresh;
+        assert.equal(refreshCalls, 1);
+        yield* TestClock.adjust("30 seconds");
+        yield* guard.refresh;
+        assert.equal(refreshCalls, 1);
+        yield* TestClock.adjust("31 seconds");
+        yield* guard.refresh;
+        assert.equal(refreshCalls, 2);
+      }).pipe(Effect.provide(Layer.provideMerge(Guard.layer, env)));
+    }).pipe(Effect.scoped),
+);

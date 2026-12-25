@@ -5077,6 +5077,275 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
+  it.effect(
+    "inherits only reasoning effort across model and provider changes, stepping down without escalating",
+    () =>
+      Effect.gen(function* () {
+        const claudeId = ProviderInstanceId.make("claude-effort-target");
+        const antigravityId = ProviderInstanceId.make("antigravity-effort-target");
+        const codexDriver = ProviderDriverKind.make("codex");
+        const claudeDriver = ProviderDriverKind.make("claudeAgent");
+        const antigravityDriver = ProviderDriverKind.make("antigravity");
+
+        const parentXhigh = {
+          instanceId: codexInstanceId,
+          model: "gpt-6.2-sol",
+          options: [
+            { id: "reasoningEffort", value: "xhigh" },
+            { id: "serviceTier", value: "priority" },
+          ],
+        } as const;
+        const parentUltracode = {
+          instanceId: codexInstanceId,
+          model: "gpt-6.2-sol",
+          options: [
+            { id: "effort", value: "ultracode" },
+            { id: "serviceTier", value: "priority" },
+          ],
+        } as const;
+        const parentLow = {
+          instanceId: codexInstanceId,
+          model: "gpt-6.2-sol",
+          options: [{ id: "reasoningEffort", value: "low" }],
+        } as const;
+
+        const cases = [
+          {
+            name: "same provider different model keeps only reasoning effort",
+            parent: parentXhigh,
+            target: { model: "gpt-6.3-astra" },
+            expected: {
+              instanceId: codexInstanceId,
+              model: "gpt-6.3-astra",
+              options: [{ id: "reasoningEffort", value: "xhigh" }],
+            },
+          },
+          {
+            name: "cross-provider codex to claude translates option id and steps down xhigh -> high",
+            parent: parentXhigh,
+            target: { providerInstanceId: claudeId, model: "claude-sonnet-5-6" },
+            expected: {
+              instanceId: claudeId,
+              model: "claude-sonnet-5-6",
+              options: [{ id: "effort", value: "high" }],
+            },
+          },
+          {
+            name: "cross-provider codex to antigravity translates role=reasoning and steps down xhigh -> high",
+            parent: parentXhigh,
+            target: { providerInstanceId: antigravityId, model: "gemini-4-neon" },
+            expected: {
+              instanceId: antigravityId,
+              model: "gemini-4-neon",
+              options: [{ id: "thought_level", value: "high" }],
+            },
+          },
+          {
+            name: "legacy ultracode parent inherits as xhigh on supporting target",
+            parent: parentUltracode,
+            target: { model: "gpt-6.3-astra" },
+            expected: {
+              instanceId: codexInstanceId,
+              model: "gpt-6.3-astra",
+              options: [{ id: "reasoningEffort", value: "xhigh" }],
+            },
+          },
+          {
+            name: "never escalates when parent effort is lower than target minimum",
+            parent: parentLow,
+            target: { providerInstanceId: antigravityId, model: "gemini-4-neon" },
+            expected: {
+              instanceId: antigravityId,
+              model: "gemini-4-neon",
+            },
+          },
+          {
+            name: "explicit override replaces inherited effort",
+            parent: parentXhigh,
+            target: {
+              providerInstanceId: claudeId,
+              model: "claude-sonnet-5-6",
+              options: { effort: "low" },
+            },
+            expected: {
+              instanceId: claudeId,
+              model: "claude-sonnet-5-6",
+              options: [{ id: "effort", value: "low" }],
+            },
+          },
+          {
+            name: "explicit empty object clears inherited effort",
+            parent: parentXhigh,
+            target: {
+              providerInstanceId: claudeId,
+              model: "claude-sonnet-5-6",
+              options: {},
+            },
+            expected: {
+              instanceId: claudeId,
+              model: "claude-sonnet-5-6",
+              options: [],
+            },
+          },
+        ] as const;
+
+        for (const testCase of cases) {
+          const commands: Array<unknown> = [];
+          const task = {
+            id: taskId,
+            threadId: parentThreadId,
+            origin: "app_owned",
+            childThreadId,
+            providerInstanceId: testCase.expected.instanceId,
+            model: testCase.expected.model,
+            status: "running",
+            result: null,
+          };
+          const dependencies = Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              hasReceipt: () => Effect.succeed(false),
+              assertProviderInstanceEnabled: () => Effect.void,
+              getThreadRecords: (threadId) =>
+                Effect.succeed(
+                  threadId === parentThreadId
+                    ? parentProjection(commands.length > 0 ? [task] : [], testCase.parent)
+                    : childProjection,
+                ),
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  commands.push(command);
+                  return {
+                    sequence: 1,
+                    storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+                  } as never;
+                }),
+            }),
+            ServerSettings.layerTest(),
+            providerRegistryLayer([
+              {
+                ...providerSnapshot({
+                  instanceId: codexInstanceId,
+                  driver: codexDriver,
+                  model: "gpt-6.2-sol",
+                }),
+                models: [
+                  {
+                    slug: "gpt-6.2-sol",
+                    name: "GPT 6.2 Sol",
+                    isCustom: false,
+                    capabilities: null,
+                  },
+                  {
+                    slug: "gpt-6.3-astra",
+                    name: "GPT 6.3 Astra",
+                    isCustom: false,
+                    capabilities: {
+                      optionDescriptors: [
+                        {
+                          id: "reasoningEffort",
+                          label: "Reasoning",
+                          type: "select",
+                          options: [
+                            { id: "low", label: "Low" },
+                            { id: "medium", label: "Medium" },
+                            { id: "high", label: "High" },
+                            { id: "xhigh", label: "Extra High" },
+                          ],
+                        },
+                        {
+                          id: "serviceTier",
+                          label: "Service Tier",
+                          type: "select",
+                          options: [{ id: "priority", label: "Priority" }],
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+              {
+                ...providerSnapshot({
+                  instanceId: claudeId,
+                  driver: claudeDriver,
+                  model: "claude-sonnet-5-6",
+                }),
+                models: [
+                  {
+                    slug: "claude-sonnet-5-6",
+                    name: "Claude Sonnet 5.6",
+                    isCustom: false,
+                    capabilities: {
+                      optionDescriptors: [
+                        {
+                          id: "effort",
+                          label: "Effort",
+                          type: "select",
+                          options: [
+                            { id: "low", label: "Low" },
+                            { id: "medium", label: "Medium" },
+                            { id: "high", label: "High" },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+              {
+                ...providerSnapshot({
+                  instanceId: antigravityId,
+                  driver: antigravityDriver,
+                  model: "gemini-4-neon",
+                }),
+                models: [
+                  {
+                    slug: "gemini-4-neon",
+                    name: "Gemini 4 Neon",
+                    isCustom: false,
+                    capabilities: {
+                      optionDescriptors: [
+                        {
+                          id: "thought_level",
+                          role: "reasoning",
+                          label: "Thinking",
+                          type: "select",
+                          options: [
+                            { id: "medium", label: "Medium" },
+                            { id: "high", label: "High" },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ]),
+            adapterRegistryLayer([codexInstanceId, claudeId, antigravityId]),
+            Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          );
+          yield* Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            yield* service.delegateTask(scope, {
+              task: "Review the change.",
+              target: yield* decodeTarget(testCase.target),
+              mode: "async",
+              clientRequestId: testCase.name,
+            });
+            assert.deepEqual(
+              (commands[0] as { modelSelection: unknown }).modelSelection,
+              testCase.expected,
+              testCase.name,
+            );
+          }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+        }
+      }),
+  );
+
   it.effect("a task may pick the agent's own mode only from a full-access parent", () =>
     Effect.gen(function* () {
       const agentId = ProviderInstanceId.make("acp-agent");

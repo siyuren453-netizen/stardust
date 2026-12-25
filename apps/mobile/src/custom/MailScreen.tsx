@@ -1,8 +1,12 @@
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile mail screen renders localized Chinese/English copy via useLocale */
+/* oxlint-disable t3code/no-untranslated-copy -- custom mobile mail screen renders localized Chinese/English copy via useLocale and gt() */
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useLocale } from "gt-react-native";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as Haptics from "expo-haptics";
+import { useGT, useLocale } from "gt-react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import ReanimatedSwipeable, {
+  type SwipeableMethods,
+} from "react-native-gesture-handler/ReanimatedSwipeable";
 import { LegendList } from "@legendapp/list/react-native";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { useHardwareBack } from "../lib/backHandler";
@@ -31,6 +35,16 @@ import {
   type MailStatus,
   type MobileCustomApiConnection,
 } from "./mailButlerClient";
+import {
+  getCachedMailDetail,
+  getCachedMailMessages,
+  getCachedMailStatus,
+  groupMailMessagesByAccountAndFolder,
+  invalidateMailHostCache,
+  setCachedMailDetail,
+  setCachedMailMessages,
+  setCachedMailStatus,
+} from "./mailButlerHelpers";
 import { publishMailButlerUnread } from "./useMailButlerBadge";
 import { MailDetailView } from "./MailDetailView";
 
@@ -49,6 +63,7 @@ export interface MailScreenProps {
   readonly onOpenButlerThread?:
     | ((environmentId: EnvironmentId, threadId: string) => void)
     | undefined;
+  readonly onHandToButler?: ((detail: MailDetail) => void) | undefined;
   readonly appearance: "light" | "dark";
   readonly connection: MobileCustomApiConnection | null;
   readonly active?: boolean | undefined;
@@ -198,15 +213,26 @@ function errorMessage(reason: unknown, fallback: string): string {
 }
 
 export function MailScreen(props: MailScreenProps) {
+  const gt = useGT();
   const locale = useLocale();
   const copy = useMemo(() => mailCopy(locale), [locale]);
   const tokens = useGlimmerDepthTokens(props.appearance);
   const palette = useMemo(() => paletteFor(tokens), [tokens]);
   const scrollInsets = useWorkspaceScrollInsets();
-  const [status, setStatus] = useState<MailStatus | null>(null);
-  const [messages, setMessages] = useState<readonly MailMessage[]>([]);
-  const [total, setTotal] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
+  const hostBaseUrl = props.connection?.httpBaseUrl;
+  const [status, setStatus] = useState<MailStatus | null>(() => getCachedMailStatus(hostBaseUrl));
+  const [messages, setMessages] = useState<readonly MailMessage[]>(() => {
+    const cached = getCachedMailMessages(hostBaseUrl, { folder: "inbox" });
+    return cached?.items ?? [];
+  });
+  const [total, setTotal] = useState(() => {
+    const cached = getCachedMailMessages(hostBaseUrl, { folder: "inbox" });
+    return cached?.total ?? 0;
+  });
+  const [hasMore, setHasMore] = useState(() => {
+    const cached = getCachedMailMessages(hostBaseUrl, { folder: "inbox" });
+    return cached?.hasMore ?? false;
+  });
   const [folder, setFolder] = useState<MailFolderKey>("inbox");
   const [accountId, setAccountId] = useState("");
   const [query, setQuery] = useState("");
@@ -214,16 +240,20 @@ export function MailScreen(props: MailScreenProps) {
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [detail, setDetail] = useState<MailDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !getCachedMailStatus(hostBaseUrl));
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [batchArchiveOpen, setBatchArchiveOpen] = useState(false);
   const detailRequestRef = useRef(0);
   const messagesRequestRef = useRef(0);
   const mountedRef = useRef(true);
+  const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const accountRef = useRef("");
   const folderRef = useRef<MailFolderKey>("inbox");
   const queryRef = useRef("");
@@ -245,12 +275,14 @@ export function MailScreen(props: MailScreenProps) {
         const nextFolder = folderRef.current;
         const nextAccount = accountRef.current;
         const nextQuery = queryRef.current;
+        const nextUnread = unreadRef.current;
+        const nextFlagged = flaggedRef.current;
         const result = await getMailButlerMessages(props.connection, {
           ...(nextAccount ? { accountId: nextAccount } : {}),
           folder: nextFolder,
           ...(nextQuery ? { query: nextQuery } : {}),
-          ...(unreadRef.current ? { unreadOnly: true } : {}),
-          ...(flaggedRef.current ? { flaggedOnly: true } : {}),
+          ...(nextUnread ? { unreadOnly: true } : {}),
+          ...(nextFlagged ? { flaggedOnly: true } : {}),
           limit: 50,
           offset: offset ?? 0,
         });
@@ -261,7 +293,24 @@ export function MailScreen(props: MailScreenProps) {
           const rows = new Map<string, MailMessage>();
           if (paging) for (const item of current) rows.set(messageKey(item), item);
           for (const item of result.items) rows.set(messageKey(item), item);
-          return [...rows.values()];
+          const merged = [...rows.values()];
+          setCachedMailMessages(
+            props.connection?.httpBaseUrl,
+            {
+              accountId: nextAccount,
+              folder: nextFolder,
+              query: nextQuery,
+              unreadOnly: nextUnread,
+              flaggedOnly: nextFlagged,
+            },
+            {
+              items: merged,
+              total: result.total,
+              hasMore: result.hasMore,
+              lastSyncAt: result.lastSyncAt,
+            },
+          );
+          return merged;
         });
         setTotal(result.total);
         setHasMore(result.hasMore);
@@ -284,12 +333,19 @@ export function MailScreen(props: MailScreenProps) {
         setLoading(false);
         return;
       }
-      setLoading(true);
+      const cachedStatus = getCachedMailStatus(props.connection.httpBaseUrl);
+      if (cachedStatus) {
+        setStatus(cachedStatus);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
       setError(null);
       try {
         const nextStatus = await getMailButlerStatus(props.connection, signal);
         if (signal?.aborted || !mountedRef.current) return;
         setStatus(nextStatus);
+        setCachedMailStatus(props.connection.httpBaseUrl, nextStatus);
         if (props.selectedEnvironmentId)
           publishMailButlerUnread(props.selectedEnvironmentId, nextStatus.totalUnread);
         if (nextStatus.installed) await loadMessages();
@@ -334,6 +390,8 @@ export function MailScreen(props: MailScreenProps) {
     try {
       const nextStatus = await syncMailButler(props.connection, accountId ? { accountId } : {});
       setStatus(nextStatus);
+      setCachedMailStatus(props.connection.httpBaseUrl, nextStatus);
+      invalidateMailHostCache(props.connection.httpBaseUrl);
       if (props.selectedEnvironmentId)
         publishMailButlerUnread(props.selectedEnvironmentId, nextStatus.totalUnread);
       await loadMessages();
@@ -346,20 +404,30 @@ export function MailScreen(props: MailScreenProps) {
 
   const openMessage = async (message: MailMessage) => {
     if (!props.connection) return;
+    openSwipeableRef.current?.close();
     setError(null);
     const requestId = detailRequestRef.current + 1;
     detailRequestRef.current = requestId;
-    setDetail(null);
-    setDetailLoading(true);
+    const cachedDetail = getCachedMailDetail(props.connection.httpBaseUrl, message);
+    if (cachedDetail) {
+      setDetail(cachedDetail);
+      setDetailLoading(false);
+    } else {
+      setDetail(null);
+      setDetailLoading(true);
+    }
     try {
       const nextDetail = await getMailButlerDetail(props.connection, {
         accountId: message.accountId,
         uid: message.uid,
         folder: message.folder,
       });
-      if (detailRequestRef.current === requestId) setDetail(nextDetail);
+      if (detailRequestRef.current === requestId) {
+        setCachedMailDetail(props.connection.httpBaseUrl, nextDetail);
+        setDetail(nextDetail);
+      }
     } catch (reason) {
-      if (detailRequestRef.current === requestId)
+      if (detailRequestRef.current === requestId && !cachedDetail)
         setError(errorMessage(reason, copy("requestFailed")));
     } finally {
       if (detailRequestRef.current === requestId) setDetailLoading(false);
@@ -379,8 +447,10 @@ export function MailScreen(props: MailScreenProps) {
         action,
         ...(targetFolder ? { targetFolder } : {}),
       });
+      invalidateMailHostCache(props.connection.httpBaseUrl);
       const nextStatus = await getMailButlerStatus(props.connection);
       setStatus(nextStatus);
+      setCachedMailStatus(props.connection.httpBaseUrl, nextStatus);
       if (props.selectedEnvironmentId)
         publishMailButlerUnread(props.selectedEnvironmentId, nextStatus.totalUnread);
       if (requestId === detailRequestRef.current) {
@@ -392,7 +462,10 @@ export function MailScreen(props: MailScreenProps) {
             uid: detail.uid,
             folder: detail.folder,
           });
-          if (requestId === detailRequestRef.current) setDetail(nextDetail);
+          if (requestId === detailRequestRef.current) {
+            setCachedMailDetail(props.connection.httpBaseUrl, nextDetail);
+            setDetail(nextDetail);
+          }
         }
       }
       await loadMessages();
@@ -403,16 +476,108 @@ export function MailScreen(props: MailScreenProps) {
     }
   };
 
+  const runListAction = async (
+    targets: readonly MailMessage[],
+    action: MailAction,
+    targetFolder?: MailArchiveFolderKey,
+  ) => {
+    if (!props.connection || actionBusy || targets.length === 0) return;
+    openSwipeableRef.current?.close();
+    setActionBusy(true);
+    setError(null);
+    try {
+      const groups = groupMailMessagesByAccountAndFolder(targets);
+      for (const group of groups) {
+        await applyMailButlerAction(props.connection, {
+          accountId: group.accountId,
+          uids: group.uids,
+          sourceFolder: group.sourceFolder,
+          action,
+          ...(targetFolder ? { targetFolder } : {}),
+        });
+      }
+      invalidateMailHostCache(props.connection.httpBaseUrl);
+      const nextStatus = await getMailButlerStatus(props.connection);
+      setStatus(nextStatus);
+      setCachedMailStatus(props.connection.httpBaseUrl, nextStatus);
+      if (props.selectedEnvironmentId) {
+        publishMailButlerUnread(props.selectedEnvironmentId, nextStatus.totalUnread);
+      }
+      setBatchArchiveOpen(false);
+      setSelectionMode(false);
+      setSelectedKeys(new Set());
+      await loadMessages();
+    } catch (reason) {
+      setError(errorMessage(reason, copy("requestFailed")));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const applyCachedSliceIfPresent = (params: {
+    readonly accountId: string;
+    readonly folder: MailFolderKey;
+    readonly query: string;
+    readonly unreadOnly: boolean;
+    readonly flaggedOnly: boolean;
+  }) => {
+    const cached = getCachedMailMessages(props.connection?.httpBaseUrl, params);
+    if (cached) {
+      setMessages(cached.items);
+      setTotal(cached.total);
+      setHasMore(cached.hasMore);
+      nextOffsetRef.current = cached.items.length;
+    }
+  };
+
   const chooseFolder = (next: MailFolderKey) => {
     folderRef.current = next;
     setFolder(next);
+    setSelectionMode(false);
+    setSelectedKeys(new Set());
+    setBatchArchiveOpen(false);
+    applyCachedSliceIfPresent({
+      accountId: accountRef.current,
+      folder: next,
+      query: queryRef.current,
+      unreadOnly: unreadRef.current,
+      flaggedOnly: flaggedRef.current,
+    });
     void loadMessages();
   };
   const chooseAccount = (next: string) => {
     accountRef.current = next;
     setAccountId(next);
+    setSelectionMode(false);
+    setSelectedKeys(new Set());
+    applyCachedSliceIfPresent({
+      accountId: next,
+      folder: folderRef.current,
+      query: queryRef.current,
+      unreadOnly: unreadRef.current,
+      flaggedOnly: flaggedRef.current,
+    });
     void loadMessages();
   };
+
+  const toggleSelectMessage = (message: MailMessage) => {
+    const key = messageKey(message);
+    setSelectedKeys((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const exitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedKeys(new Set());
+    setBatchArchiveOpen(false);
+  };
+
+  const selectedMessages = messages.filter((item) => selectedKeys.has(messageKey(item)));
+  const allVisibleSelected = messages.length > 0 && selectedMessages.length === messages.length;
 
   const closeDetail = () => {
     detailRequestRef.current++;
@@ -420,9 +585,16 @@ export function MailScreen(props: MailScreenProps) {
     setDetailLoading(false);
     setActionError(null);
   };
-  useHardwareBack(props.active !== false && (detailLoading || !!detail), () => {
-    closeDetail();
-    return true;
+  useHardwareBack(props.active !== false && (detailLoading || !!detail || selectionMode), () => {
+    if (detailLoading || detail) {
+      closeDetail();
+      return true;
+    }
+    if (selectionMode) {
+      exitSelectionMode();
+      return true;
+    }
+    return false;
   });
   if (detailLoading && !detail) {
     return <MailDetailLoading palette={palette} copy={copy} onBack={closeDetail} />;
@@ -439,6 +611,7 @@ export function MailScreen(props: MailScreenProps) {
         actionBusy={actionBusy}
         actionError={actionError}
         onAction={runAction}
+        onHandToButler={props.onHandToButler}
         onOpenButlerThread={props.onOpenButlerThread}
         connection={props.connection}
       />
@@ -631,28 +804,67 @@ export function MailScreen(props: MailScreenProps) {
   return (
     <View style={[styles.root, { backgroundColor: palette.bg }]}>
       <WorkspacePageBar
-        title={copy("mail")}
-        onBack={props.onBack}
-        actions={[
-          {
-            accessibilityLabel: syncing ? copy("syncing") : copy("sync"),
-            icon: "arrow.clockwise",
-            onPress: () => void sync(),
-            loading: syncing,
-            disabled: syncing || !props.connection,
-          },
-        ]}
+        title={
+          selectionMode ? gt("{count} selected", { count: selectedMessages.length }) : copy("mail")
+        }
+        onBack={selectionMode ? exitSelectionMode : props.onBack}
+        actions={
+          selectionMode
+            ? [
+                {
+                  accessibilityLabel: allVisibleSelected ? gt("Clear selection") : gt("Select all"),
+                  icon: allVisibleSelected ? "checkmark.circle.fill" : "checkmark.circle",
+                  selected: allVisibleSelected,
+                  onPress: () => {
+                    if (allVisibleSelected) {
+                      setSelectedKeys(new Set());
+                    } else {
+                      setSelectedKeys(new Set(messages.map(messageKey)));
+                    }
+                  },
+                },
+                {
+                  accessibilityLabel: gt("Done selecting"),
+                  icon: "xmark",
+                  onPress: exitSelectionMode,
+                },
+              ]
+            : [
+                {
+                  accessibilityLabel: syncing ? copy("syncing") : copy("sync"),
+                  icon: "arrow.clockwise",
+                  onPress: () => void sync(),
+                  loading: syncing,
+                  disabled: syncing || !props.connection,
+                },
+                {
+                  accessibilityLabel: gt("Select messages"),
+                  icon: "checkmark.circle",
+                  disabled: messages.length === 0 || !props.connection,
+                  onPress: () => {
+                    void Haptics.selectionAsync().catch(() => undefined);
+                    openSwipeableRef.current?.close();
+                    setSelectionMode(true);
+                  },
+                },
+              ]
+        }
       />
       <LegendList
         testID="mail-list"
         data={messages}
+        extraData={{ selectionMode, selectedCount: selectedKeys.size, actionBusy }}
         renderScrollComponent={NativeScrollView}
         estimatedItemSize={92}
         keyExtractor={messageKey}
         style={[styles.root, scrollInsets]}
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ padding: 16, paddingTop: 10, paddingBottom: 32 }}
+        contentContainerStyle={{
+          padding: 16,
+          paddingTop: 10,
+          paddingBottom: selectionMode ? 120 : 32,
+        }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -706,6 +918,33 @@ export function MailScreen(props: MailScreenProps) {
         }
         renderItem={({ item: message, index }) => {
           const isLastRow = index === messages.length - 1;
+          const isSelected = selectedKeys.has(messageKey(message));
+          const rowElement = (
+            <MailRow
+              message={message}
+              palette={palette}
+              locale={locale}
+              showMeta={folder === "all" || Boolean(accountId)}
+              selectionMode={selectionMode}
+              selected={isSelected}
+              onPress={() => {
+                if (selectionMode) {
+                  void Haptics.selectionAsync().catch(() => undefined);
+                  toggleSelectMessage(message);
+                } else {
+                  void openMessage(message);
+                }
+              }}
+              onLongPress={() => {
+                if (selectionMode) return;
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+                openSwipeableRef.current?.close();
+                setSelectionMode(true);
+                setSelectedKeys(new Set([messageKey(message)]));
+              }}
+              last={isLastRow}
+            />
+          );
           return (
             <View
               style={[
@@ -714,18 +953,127 @@ export function MailScreen(props: MailScreenProps) {
                 { backgroundColor: palette.surface, borderColor: palette.border },
               ]}
             >
-              <MailRow
-                message={message}
-                palette={palette}
-                locale={locale}
-                showMeta={folder === "all" || Boolean(accountId)}
-                onPress={() => void openMessage(message)}
-                last={isLastRow}
-              />
+              {selectionMode ? (
+                rowElement
+              ) : (
+                <SwipeableMailRow
+                  message={message}
+                  actionBusy={actionBusy}
+                  palette={palette}
+                  onSwipeOpen={(swipeable) => {
+                    if (openSwipeableRef.current && openSwipeableRef.current !== swipeable) {
+                      openSwipeableRef.current.close();
+                    }
+                    openSwipeableRef.current = swipeable;
+                  }}
+                  onToggleRead={() => {
+                    void runListAction([message], message.isRead ? "unread" : "read");
+                  }}
+                  onQuickArchive={() => {
+                    if (message.folder === "inbox") {
+                      void runListAction([message], "archive", "todo");
+                    } else {
+                      void runListAction([message], "move_to_inbox");
+                    }
+                  }}
+                >
+                  {rowElement}
+                </SwipeableMailRow>
+              )}
             </View>
           );
         }}
       />
+      {selectionMode ? (
+        <View
+          testID="mail-batch-bar"
+          style={[
+            styles.batchBar,
+            {
+              backgroundColor: palette.surface,
+              borderTopColor: palette.border,
+            },
+          ]}
+        >
+          {batchArchiveOpen ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.batchArchiveRow}
+            >
+              {(["todo", "bills", "security", "builds", "promo"] as const).map((target) => (
+                <Pressable
+                  key={target}
+                  accessibilityRole="button"
+                  disabled={actionBusy || selectedMessages.length === 0}
+                  onPress={() => void runListAction(selectedMessages, "archive", target)}
+                  style={[
+                    styles.batchChip,
+                    { backgroundColor: palette["accent-bg"], borderColor: palette.accent },
+                  ]}
+                >
+                  <AppText
+                    style={{ color: accentForeground(palette), fontSize: 13, fontWeight: "600" }}
+                  >
+                    {copy(target)}
+                  </AppText>
+                </Pressable>
+              ))}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setBatchArchiveOpen(false)}
+                style={[
+                  styles.batchChip,
+                  { backgroundColor: palette.fill, borderColor: palette.border },
+                ]}
+              >
+                <AppText style={{ color: palette["text-muted"], fontSize: 13 }}>
+                  {gt("Cancel")}
+                </AppText>
+              </Pressable>
+            </ScrollView>
+          ) : null}
+          <View style={styles.batchButtonsRow}>
+            <BatchActionButton
+              label={gt("Read")}
+              icon="checkmark.circle"
+              palette={palette}
+              disabled={actionBusy || selectedMessages.length === 0}
+              onPress={() => void runListAction(selectedMessages, "read")}
+            />
+            <BatchActionButton
+              label={gt("Unread")}
+              icon="envelope.badge"
+              palette={palette}
+              disabled={actionBusy || selectedMessages.length === 0}
+              onPress={() => void runListAction(selectedMessages, "unread")}
+            />
+            <BatchActionButton
+              label={gt("Star")}
+              icon="star.fill"
+              palette={palette}
+              disabled={actionBusy || selectedMessages.length === 0}
+              onPress={() => void runListAction(selectedMessages, "flag")}
+            />
+            <BatchActionButton
+              label={gt("Archive")}
+              icon="archivebox"
+              palette={palette}
+              disabled={actionBusy || selectedMessages.length === 0}
+              onPress={() => setBatchArchiveOpen((value) => !value)}
+            />
+            {folder !== "inbox" ? (
+              <BatchActionButton
+                label={gt("Inbox")}
+                icon="tray.and.arrow.down"
+                palette={palette}
+                disabled={actionBusy || selectedMessages.length === 0}
+                onPress={() => void runListAction(selectedMessages, "move_to_inbox")}
+              />
+            ) : null}
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -808,37 +1156,88 @@ function FilterChip({
   );
 }
 
+function BatchActionButton({
+  label,
+  icon,
+  palette,
+  disabled,
+  onPress,
+}: {
+  label: string;
+  icon: Parameters<typeof SymbolView>[0]["name"];
+  palette: GlimmerPaletteColors;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.batchButton,
+        { opacity: disabled ? 0.4 : pressed ? 0.65 : 1 },
+      ]}
+    >
+      <SymbolView name={icon} size={18} tintColor={accentForeground(palette)} />
+      <AppText style={{ color: palette.text, fontSize: 11, fontWeight: "500" }}>{label}</AppText>
+    </Pressable>
+  );
+}
+
 function MailRow({
   message,
   palette,
   locale,
   showMeta,
+  selectionMode,
+  selected,
   onPress,
+  onLongPress,
   last,
 }: {
   message: MailMessage;
   palette: GlimmerPaletteColors;
   locale: string;
   showMeta: boolean;
+  selectionMode: boolean;
+  selected: boolean;
   onPress: () => void;
+  onLongPress: () => void;
   last: boolean;
 }) {
   return (
     <Pressable
       testID="mail-row"
       accessibilityRole="button"
+      accessibilityState={selectionMode ? { selected } : undefined}
       onPress={onPress}
+      onLongPress={onLongPress}
       style={({ pressed }) => [
         styles.row,
         !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
-        { opacity: pressed ? 0.72 : 1 },
+        {
+          backgroundColor: selected ? palette["accent-bg"] : palette.surface,
+          opacity: pressed ? 0.72 : 1,
+        },
       ]}
     >
-      <View style={styles.unreadSlot}>
-        {!message.isRead ? (
-          <View style={[styles.unreadDot, { backgroundColor: palette.accent }]} />
-        ) : null}
-      </View>
+      {selectionMode ? (
+        <View style={styles.selectionSlot}>
+          <SymbolView
+            name={selected ? "checkmark.circle.fill" : "circle"}
+            size={20}
+            tintColor={selected ? accentForeground(palette) : palette["text-3"]}
+          />
+        </View>
+      ) : (
+        <View style={styles.unreadSlot}>
+          {!message.isRead ? (
+            <View style={[styles.unreadDot, { backgroundColor: palette.accent }]} />
+          ) : null}
+        </View>
+      )}
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <View style={styles.rowTop}>
           <AppText
@@ -885,6 +1284,85 @@ function MailRow({
         ) : null}
       </View>
     </Pressable>
+  );
+}
+
+function SwipeableMailRow({
+  message,
+  actionBusy,
+  palette,
+  onSwipeOpen,
+  onToggleRead,
+  onQuickArchive,
+  children,
+}: {
+  message: MailMessage;
+  actionBusy: boolean;
+  palette: GlimmerPaletteColors;
+  onSwipeOpen: (swipeable: SwipeableMethods | null) => void;
+  onToggleRead: () => void;
+  onQuickArchive: () => void;
+  children: ReactNode;
+}) {
+  const gt = useGT();
+  const swipeableRef = useRef<SwipeableMethods | null>(null);
+  return (
+    <ReanimatedSwipeable
+      ref={swipeableRef}
+      overshootRight={false}
+      rightThreshold={36}
+      onSwipeableWillOpen={() => onSwipeOpen(swipeableRef.current)}
+      renderRightActions={(_progress, _drag, swipeable) => (
+        <View style={styles.swipeActionsRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={message.isRead ? gt("Mark unread") : gt("Mark read")}
+            disabled={actionBusy}
+            onPress={() => {
+              swipeable.close();
+              onToggleRead();
+            }}
+            style={[styles.swipeActionButton, { backgroundColor: palette.accent }]}
+          >
+            <SymbolView
+              name={message.isRead ? "envelope.badge" : "checkmark.circle"}
+              size={18}
+              tintColor={palette["accent-text"]}
+            />
+            <AppText
+              style={{
+                color: palette["accent-text"],
+                fontSize: 12,
+                fontWeight: "600",
+              }}
+            >
+              {message.isRead ? gt("Unread") : gt("Read")}
+            </AppText>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={message.folder === "inbox" ? gt("Archive") : gt("Move to inbox")}
+            disabled={actionBusy}
+            onPress={() => {
+              swipeable.close();
+              onQuickArchive();
+            }}
+            style={[styles.swipeActionButton, { backgroundColor: palette.warning }]}
+          >
+            <SymbolView
+              name={message.folder === "inbox" ? "archivebox" : "tray.and.arrow.down"}
+              size={18}
+              tintColor="#ffffff"
+            />
+            <AppText style={{ color: "#ffffff", fontSize: 12, fontWeight: "600" }}>
+              {message.folder === "inbox" ? gt("Archive") : gt("Inbox")}
+            </AppText>
+          </Pressable>
+        </View>
+      )}
+    >
+      {children}
+    </ReanimatedSwipeable>
   );
 }
 
@@ -1058,7 +1536,45 @@ const styles = StyleSheet.create({
   },
   row: { minHeight: 76, flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
   unreadSlot: { width: 12, paddingTop: 7 },
+  selectionSlot: { width: 24, paddingTop: 2, alignItems: "center" },
   unreadDot: { width: 8, height: 8, borderRadius: 4 },
+  swipeActionsRow: { flexDirection: "row", alignItems: "stretch" },
+  swipeActionButton: {
+    width: 72,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    paddingHorizontal: 6,
+  },
+  batchBar: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  batchArchiveRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  batchChip: {
+    minHeight: 34,
+    borderRadius: 17,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  batchButtonsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-around",
+    gap: 4,
+  },
+  batchButton: {
+    minHeight: 44,
+    minWidth: 52,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 3,
+    paddingHorizontal: 6,
+  },
   rowTop: { flexDirection: "row", alignItems: "center", gap: 8 },
   rowBottom: { flexDirection: "row", alignItems: "center", gap: 8 },
   loadMore: {

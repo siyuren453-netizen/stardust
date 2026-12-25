@@ -93,7 +93,10 @@ it.effect("verifies a legacy Windows asset before handing off to per-user setup"
     expect(fixture.quitCount()).toBe(1);
     expect(fixture.scripts).toHaveLength(1);
     expect(fixture.scripts[0]).toContain("O''Brien");
-    expect(fixture.scripts[0]).toContain("'/S', '--updated', '/currentuser'");
+    expect(fixture.scripts[0]).toContain('$setupArguments = "/S --updated /currentuser /D=$dir"');
+    expect(fixture.scripts[0]).toContain("-ArgumentList $setupArguments -PassThru");
+    expect(fixture.scripts[0]).toContain('throw "Setup did not install into $dir."');
+    expect(fixture.scripts[0]).toContain("if ($installedVersion -ne $targetVersion)");
     expect(fixture.scripts[0]).toContain(sha256);
     const script = fixture.scripts[0]!;
     expect(script).toContain('$backup = "$previousBackup-$(New-Guid)"');

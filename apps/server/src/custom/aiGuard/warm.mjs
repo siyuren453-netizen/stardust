@@ -145,7 +145,14 @@ async function notify(config, a, remaining) {
     'url = "' + url.href + '"\n',
   );
 }
-export function engine(dir, store, v, { inspect = overview, send = ignite, alert = notify } = {}) {
+const WARM_SNAPSHOT_REUSE_MS = 30_000;
+
+export function engine(
+  dir,
+  store,
+  v,
+  { inspect = overview, send = ignite, alert = notify, sendBark } = {},
+) {
   const file = join(store, "history.json");
   const state = existsSync(file)
     ? JSON.parse(readFileSync(file, "utf8"))
@@ -167,24 +174,47 @@ export function engine(dir, store, v, { inspect = overview, send = ignite, alert
         (a) => a.provider === "codex" && (mode !== "one" || a.id === account),
       );
       requireValid(list.length, "未找到账号");
+      let verifiedSnapshot = dry ? snapshot : null;
+      let verifiedAt = dry ? Date.now() : 0;
       for (const target of list) {
         if (auto && !(mode === "cold" ? v.config.reset : v.config.daily)) break;
         if (auto && mode === "cold" && !eligible(target, true)) continue;
-        const now = dry ? snapshot : await status();
-        const a = now.accounts.find((x) => x.id === target.id);
         const item = { at: Date.now(), account: target.name, mode, dry };
         let result;
-        if (!now.gateway || !a || !eligible(a, mode === "cold") || a.port !== target.port) {
+        if (!snapshot.gateway || !eligible(target, mode === "cold")) {
           if (auto && mode === "cold") continue;
           result = {
-            skip: !now.gateway ? "网关离线" : a?.port === target.port ? a?.state : "出口变动",
+            skip: !snapshot.gateway ? "网关离线" : target.state,
           };
-        } else if (dry) result = { plan: true };
-        else {
-          try {
-            result = await send(join(dir, "usage.jsonl"), a.name);
-          } catch {
-            result = { status: 0, ok: false };
+        } else if (dry) {
+          result = { plan: true };
+        } else {
+          if (!verifiedSnapshot || Date.now() - verifiedAt >= WARM_SNAPSHOT_REUSE_MS) {
+            verifiedSnapshot = await status();
+            verifiedAt = Date.now();
+          }
+          const a = verifiedSnapshot.accounts.find((x) => x.id === target.id);
+          if (
+            !verifiedSnapshot.gateway ||
+            !a ||
+            !eligible(a, mode === "cold") ||
+            a.port !== target.port
+          ) {
+            if (auto && mode === "cold") continue;
+            result = {
+              skip: !verifiedSnapshot.gateway
+                ? "网关离线"
+                : a?.port === target.port
+                  ? a?.state
+                  : "出口变动",
+            };
+          } else {
+            try {
+              result = await send(join(dir, "usage.jsonl"), a.name);
+            } catch {
+              result = { status: 0, ok: false };
+              verifiedSnapshot = null;
+            }
           }
         }
         const row = { ...item, ...result };
@@ -198,11 +228,36 @@ export function engine(dir, store, v, { inspect = overview, send = ignite, alert
       busy = false;
     }
   }
-  async function tick(date = new Date()) {
+  async function deliverQuotaAlert(config, a, remaining, activeSendBark) {
+    if (alert !== notify) {
+      if (!a.ready) {
+        state.error = "有账号未绑定在线守卫，已跳过该账号的通知";
+        return false;
+      }
+      await alert(config, a, remaining);
+      return true;
+    }
+    const title = "AI 守卫 · 额度提醒";
+    const body = a.provider + " · 槽位 " + (a.slot?.id || "–") + " 剩余 " + remaining + "%";
+    if (activeSendBark) {
+      const delivery = await activeSendBark({ title, body, url: "glimmer://" });
+      if (delivery?.ok) return true;
+      if (!config.url) throw Error("Bark push delivery failed");
+    }
+    if (!config.url) throw Error("Missing notification target");
+    if (!a.ready) {
+      state.error = "有账号未绑定在线守卫，已跳过该账号的通知";
+      return false;
+    }
+    await notify(config, a, remaining);
+    return true;
+  }
+  async function tick(date = new Date(), options = {}) {
     const c = v.config;
     if (ticking || busy || !(c.daily || c.reset || c.notify)) return;
     ticking = true;
     state.error = "";
+    const activeSendBark = options?.sendBark ?? sendBark;
     try {
       const mode = schedule(c, date, state.day);
       if (mode === "daily") {
@@ -219,11 +274,8 @@ export function engine(dir, store, v, { inspect = overview, send = ignite, alert
           const remaining = 100 - Math.max(a.five?.used ?? 0, a.week?.used ?? 0);
           const level = remaining <= 0 ? 2 : remaining <= c.threshold ? 1 : 0;
           if (level && level !== state.alerts[a.id]) {
-            if (!a.ready) {
-              state.error = "有账号未绑定在线守卫，已跳过该账号的通知";
-              continue;
-            }
-            await alert(c, a, remaining);
+            const sent = await deliverQuotaAlert(c, a, remaining, activeSendBark);
+            if (!sent) continue;
           }
           if (state.alerts[a.id] !== level) {
             state.alerts[a.id] = level;

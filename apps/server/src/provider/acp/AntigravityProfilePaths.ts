@@ -16,6 +16,7 @@ export async function antigravityManagedPath(
   let current = profileRoot;
   let info: NodeFS.Stats | undefined;
   for (const [index, segment] of segments.entries()) {
+    if (!segment || segment === "." || segment === ".." || /[\\/]/u.test(segment)) return undefined;
     current = NodePath.join(current, segment);
     info = await NodeFSP.lstat(current).catch(() => undefined);
     const expectFile = kind === "file" && index === segments.length - 1;

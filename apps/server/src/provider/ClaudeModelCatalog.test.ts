@@ -1,7 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
-import { type ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  DEFAULT_MODEL_BY_PROVIDER,
+  type ModelSelection,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 
-import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";
+import {
+  BUNDLED_MODEL_MANIFEST,
+  resolveProviderCatalog,
+  type ModelManifestData,
+} from "./ModelManifest.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   capClaudeCatalogEffort,
@@ -561,6 +570,68 @@ describe("Claude model catalog", () => {
     assert.strictEqual(
       maxLabel([{ maxEffortLevel: "medium" }, perModel({ opus: "high" })]),
       "Max (capped to Medium)",
+    );
+  });
+
+  it("includes Claude Opus 5.6 and Sonnet 5.6 as current models with default chat and 1M windows", () => {
+    const providerCatalog = resolveProviderCatalog(BUNDLED_MODEL_MANIFEST, CLAUDE);
+    assert.strictEqual(providerCatalog?.defaultChatModel, "claude-opus-5-6");
+    assert.strictEqual(DEFAULT_MODEL_BY_PROVIDER[CLAUDE], "claude-opus-5-6");
+
+    for (const [alias, expected] of [
+      ["opus", "claude-opus-5-6"],
+      ["opus-5.6", "claude-opus-5-6"],
+      ["claude-opus-5.6", "claude-opus-5-6"],
+      ["sonnet", "claude-sonnet-5-6"],
+      ["sonnet-5.6", "claude-sonnet-5-6"],
+      ["claude-sonnet-5.6", "claude-sonnet-5-6"],
+    ] as const) {
+      assert.strictEqual(resolveClaudeModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, alias), expected);
+    }
+
+    for (const slug of ["claude-opus-5-6", "claude-sonnet-5-6"] as const) {
+      const selection = { instanceId: ProviderInstanceId.make("claudeAgent"), model: slug };
+      assert.strictEqual(
+        resolveClaudeCatalogContextWindowTokens(BUNDLED_CLAUDE_MODEL_CATALOG, selection),
+        1_000_000,
+      );
+      assert.strictEqual(
+        resolveClaudeCatalogEffort(BUNDLED_CLAUDE_MODEL_CATALOG, slug, undefined),
+        "medium",
+      );
+      assert.strictEqual(
+        normalizeClaudeCatalogEffort(BUNDLED_CLAUDE_MODEL_CATALOG, "ultracode", slug),
+        "xhigh",
+      );
+      assert.isUndefined(
+        normalizeClaudeCatalogEffort(BUNDLED_CLAUDE_MODEL_CATALOG, "ultrathink", slug),
+      );
+      assert.deepStrictEqual(
+        getClaudeCatalogModelCapabilities(
+          BUNDLED_CLAUDE_MODEL_CATALOG,
+          slug,
+        ).optionDescriptors?.map(({ id, type }) => `${id}:${type}`),
+        ["effort:select", "ultracode:boolean"],
+      );
+    }
+
+    const routed = withClaudeCodeModelRoutes(BUNDLED_CLAUDE_MODEL_CATALOG, [
+      { value: "opus", resolvedModel: "global.anthropic.claude-opus-5-6" },
+      { value: "sonnet", resolvedModel: "global.anthropic.claude-sonnet-5-6[1m]" },
+    ]);
+    assert.strictEqual(
+      resolveClaudeCatalogApiModelId(routed, {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-6",
+      }),
+      "opus",
+    );
+    assert.strictEqual(
+      resolveClaudeCatalogApiModelId(routed, {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-sonnet-5-6",
+      }),
+      "sonnet",
     );
   });
 });

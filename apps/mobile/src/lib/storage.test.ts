@@ -131,13 +131,11 @@ describe("mobile connection storage", () => {
   it("persists v3 display preferences and retains them when another preference changes", async () => {
     await savePreferencesPatch({
       keepScreenAwake: true,
-      statusFoxEnabled: false,
       reduceMotionMode: "on",
     });
     await savePreferencesPatch({ baseFontSize: 19 });
     await expect(loadPreferences()).resolves.toEqual({
       keepScreenAwake: true,
-      statusFoxEnabled: false,
       reduceMotionMode: "on",
       baseFontSize: 19,
     });

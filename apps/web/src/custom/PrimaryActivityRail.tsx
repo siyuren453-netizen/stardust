@@ -109,7 +109,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
       <nav
         aria-label={uiText("Navigation")}
         data-primary-nav-section="main"
-        className="shell-primary-nav mx-3 max-h-[30dvh] shrink-0 overflow-y-auto"
+        className="shell-primary-nav mx-3 shrink-0 overflow-y-auto"
       >
         <SharedTooltipTrigger
           side="right"
@@ -260,6 +260,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
                 draggable={false}
                 onClick={closeDrawer}
                 aria-label={guard}
+                aria-current={nav.isGuard ? "page" : undefined}
                 data-activity-rail-item="guard"
                 data-mode-dock-item="guard"
               />

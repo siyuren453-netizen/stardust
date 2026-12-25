@@ -37,6 +37,11 @@ import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { restartContinuationRun } from "./RestartContinuation.ts";
+import {
+  effectiveUsageLimitResetAt,
+  getEarlyLimitRecoveryCandidates,
+  MISSING_USAGE_LIMIT_RESET_TTL_MS,
+} from "./projection/ProjectionRecovery.ts";
 
 const layerTest = Layer.mergeAll(ProjectionStore.layer, EffectOutbox.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -1728,4 +1733,169 @@ it.effect("startup ends the provider turn of a native child root it cancels", ()
       "a root startup recovery cancelled left its provider turn running",
     );
   }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect(
+  "expires missing-resetAt usage-limit quota pool blocks after 30m and arms/resumes without infinite re-arm",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const failedAt = DateTime.makeUnsafe("2026-12-25T10:00:00.000Z");
+      const threadId = yield* createThread("missing-reset-limit", {
+        createdAt: failedAt,
+        updatedAt: failedAt,
+      });
+      const rootNodeId = NodeId.make(`node:${threadId}:root`);
+      const runId = yield* createRun(threadId, "failed", {
+        rootNodeId,
+        requestedAt: failedAt,
+        startedAt: failedAt,
+        completedAt: failedAt,
+      });
+      yield* projections.apply({
+        id: EventId.make(`event:${threadId}:limit-error`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        occurredAt: failedAt,
+        payload: {
+          id: TurnItemId.make(`item:${threadId}:limit-error`),
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          type: "error",
+          status: "failed",
+          title: null,
+          startedAt: failedAt,
+          completedAt: failedAt,
+          updatedAt: failedAt,
+          failure: {
+            class: "usage_limit",
+            code: "usage_limit",
+            message: "Rate limit reached",
+            retryable: true,
+          },
+        },
+      });
+
+      // Bounded 30-minute TTL on quota pool blocks when resetAt is omitted.
+      const beforeTtl = DateTime.makeUnsafe(
+        DateTime.toEpochMillis(failedAt) + MISSING_USAGE_LIMIT_RESET_TTL_MS - 1_000,
+      );
+      const atTtl = DateTime.makeUnsafe(
+        DateTime.toEpochMillis(failedAt) + MISSING_USAGE_LIMIT_RESET_TTL_MS,
+      );
+      assert.deepEqual(
+        [...(yield* projections.getCodexQuotaPoolBlocks([providerInstanceId], beforeTtl))],
+        [providerInstanceId],
+      );
+      assert.deepEqual(
+        [...(yield* projections.getCodexQuotaPoolBlocks([providerInstanceId], atTtl))],
+        [],
+      );
+
+      // Unarmed candidate receives synthetic resetAt anchored to completedAt + 30m.
+      const syntheticResetAt = effectiveUsageLimitResetAt(null, failedAt);
+      const initialCandidates = yield* projections.getLimitRecoveryCandidates({
+        now: beforeTtl,
+        autoResume: true,
+        snooze: false,
+      });
+      assert.equal(initialCandidates.length, 1);
+      assert.equal(initialCandidates[0]?.id, threadId);
+      assert.equal(initialCandidates[0]?.usageLimitResetAt, syntheticResetAt);
+
+      // Once armed (even if thread.updatedAt advances), it must NOT be re-selected before due time.
+      const armedAt = DateTime.makeUnsafe(DateTime.toEpochMillis(failedAt) + 5 * 60_000);
+      const baseThread = (yield* projections.getThreadProjection(threadId)).thread;
+      const armedThread: OrchestrationV2AppThread = {
+        ...baseThread,
+        updatedAt: armedAt,
+        limitRecovery: {
+          runId,
+          resetAt: syntheticResetAt,
+          autoResume: true,
+          snooze: true,
+          requestId: CommandId.make("req:missing-reset"),
+        },
+        snoozedUntil: DateTime.makeUnsafe(syntheticResetAt),
+      };
+      yield* projections.apply({
+        id: EventId.make(`event:${threadId}:armed`),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: armedAt,
+        payload: armedThread,
+      });
+      assert.deepEqual(
+        yield* projections.getLimitRecoveryCandidates({
+          now: beforeTtl,
+          autoResume: true,
+          snooze: true,
+        }),
+        [],
+      );
+
+      // Early recovery query finds the armed auto-snoozed thread on its instance before TTL.
+      const early = yield* getEarlyLimitRecoveryCandidates(sql, {
+        now: beforeTtl,
+        providerInstanceIds: [providerInstanceId],
+      });
+      assert.equal(early.length, 1);
+      assert.equal(early[0]?.id, threadId);
+      assert.deepEqual(
+        yield* getEarlyLimitRecoveryCandidates(sql, {
+          now: beforeTtl,
+          providerInstanceIds: [ProviderInstanceId.make("other-instance")],
+        }),
+        [],
+      );
+
+      // A manual snooze different from limitRecovery.resetAt is respected by early recovery.
+      yield* projections.apply({
+        id: EventId.make(`event:${threadId}:manual-snooze`),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: armedAt,
+        payload: {
+          ...armedThread,
+          snoozedUntil: DateTime.makeUnsafe("2026-12-26T00:00:00.000Z"),
+        },
+      });
+      assert.deepEqual(
+        yield* getEarlyLimitRecoveryCandidates(sql, {
+          now: beforeTtl,
+          providerInstanceIds: [providerInstanceId],
+        }),
+        [],
+      );
+
+      // Clear manual snooze; once TTL elapses, standard recovery picks it up to auto-recheck.
+      yield* projections.apply({
+        id: EventId.make(`event:${threadId}:clear-snooze`),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: atTtl,
+        payload: {
+          ...armedThread,
+          updatedAt: atTtl,
+          snoozedUntil: null,
+        },
+      });
+      const dueCandidates = yield* projections.getLimitRecoveryCandidates({
+        now: atTtl,
+        autoResume: true,
+        snooze: false,
+      });
+      assert.equal(dueCandidates.length, 1);
+      assert.equal(dueCandidates[0]?.id, threadId);
+      assert.equal(dueCandidates[0]?.usageLimitResetAt, syntheticResetAt);
+    }).pipe(Effect.provide(layerTest)),
 );

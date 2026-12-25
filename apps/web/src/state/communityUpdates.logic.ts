@@ -41,9 +41,10 @@ export function communityReleaseNumber(tag: string): number | null {
 }
 function expectedMacAssetNames(tag: string, number: number): ReadonlyArray<string> {
   const semver = /^v([1-9]\d*\.\d+\.\d+)$/.exec(tag);
-  // Published assets keep the tag's "v" (T3-Stardust-v1.2.1-macOS-arm64.zip).
+  // Published assets keep the tag's "v" (Glimmer-macOS-v4.2.0-arm64.zip).
   if (semver)
     return [
+      `Glimmer-macOS-v${semver[1]}-arm64.zip`,
       `Stardust-v${semver[1]}-macOS-arm64.zip`,
       `Stardust-${semver[1]}-macOS-arm64.zip`,
       `T3-Stardust-v${semver[1]}-macOS-arm64.zip`,
@@ -132,7 +133,32 @@ type CommunityUpdateBridge = Pick<
 
 export type CommunityUpdateAndRestartResult =
   | { readonly ok: true; readonly version: string }
-  | { readonly ok: false; readonly message: string | null };
+  | {
+      readonly ok: false;
+      readonly message: string | null;
+      readonly blockedByActiveWork?: boolean;
+      readonly version?: string;
+    };
+
+export function isActiveWorkBlockedMessage(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return (
+    /^Restart paused\./i.test(message) ||
+    /Active tasks or builds are still running/i.test(message) ||
+    // oxlint-disable-next-line t3code/no-hardcoded-ui-han -- Matches localized desktop active-work pause warnings emitted by the updater.
+    /当前仍有任务或编译正在运行|重启已暂停|强制重启以安装更新/.test(message)
+  );
+}
+
+export function isDesktopUpdateBlockedByActiveWork(state: DesktopUpdateState | null): boolean {
+  return (
+    state !== null &&
+    state.downloadedVersion !== null &&
+    state.status === "error" &&
+    state.errorContext === "install" &&
+    isActiveWorkBlockedMessage(state.message)
+  );
+}
 
 function waitWhileDownloading(
   bridge: CommunityUpdateBridge,
@@ -165,6 +191,7 @@ const hasInstallableDownload = (state: DesktopUpdateState) =>
  */
 export async function runCommunityUpdateAndRestart(
   bridge: CommunityUpdateBridge,
+  options?: { readonly force?: boolean },
 ): Promise<CommunityUpdateAndRestartResult> {
   let state = await bridge.getUpdateState();
   if (!desktopCanSelfUpdate(state)) return { ok: false, message: state.message };
@@ -184,8 +211,26 @@ export async function runCommunityUpdateAndRestart(
     return { ok: false, message: state.message };
   }
   const version = state.downloadedVersion;
-  const result = await bridge.installUpdate(version);
+  const result =
+    options?.force === true
+      ? await bridge.installUpdate(version, { force: true })
+      : await bridge.installUpdate(version);
+  const warning =
+    typeof result.warning === "string" && result.warning.trim().length > 0
+      ? result.warning.trim()
+      : null;
   if (!result.accepted || result.state.status === "error") {
+    if (
+      warning !== null ||
+      (!result.accepted && isActiveWorkBlockedMessage(result.state.message))
+    ) {
+      return {
+        ok: false,
+        message: warning ?? result.state.message,
+        blockedByActiveWork: true,
+        version,
+      };
+    }
     return { ok: false, message: result.state.message };
   }
   return { ok: true, version };

@@ -6,8 +6,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import { ServerConfig } from "../config.ts";
 import * as Home from "./botHomeService.ts";
+
+vi.mock("node:fs/promises", { spy: true });
 
 function run<A, E>(
   use: (service: Home.BotHomeService["Service"], dir: string) => Effect.Effect<A, E>,
@@ -246,4 +249,46 @@ it.effect("rejects invalid paths and image data, and keeps work items and owner 
       expect((yield* homes.removeItem(bot.id, item.id)).items).toEqual([]);
     }),
   ),
+);
+
+it.effect(
+  "serves repeated list, get, context and run reads from write-through cache without re-reading disk",
+  () =>
+    run((homes) =>
+      Effect.gen(function* () {
+        const bot = yield* homes.upsert("cached-bot", {
+          name: "Cached",
+          threadId: "cached-thread",
+        });
+        yield* homes.writeSoul(bot.id, "# Cached\n\nFast reads.");
+        yield* homes.createItem(bot.id, { title: "Check cache", status: "needs_you" });
+        yield* homes.recordRunStart(bot.id, {
+          id: "run-cache-1",
+          title: "Nightly",
+          trigger: "manual",
+        });
+
+        const openMock = vi.mocked(NodeFSP.open);
+        const readdirMock = vi.mocked(NodeFSP.readdir);
+        openMock.mockClear();
+        readdirMock.mockClear();
+        expect(yield* homes.list()).toMatchObject([
+          { id: bot.id, description: "Fast reads.", needsYouCount: 1 },
+        ]);
+        expect((yield* homes.get(bot.id)).soul).toContain("Fast reads.");
+        expect((yield* homes.byThread("cached-thread"))?.id).toBe(bot.id);
+        expect((yield* homes.contextByThread("cached-thread"))?.soul).toContain("Fast reads.");
+        expect((yield* homes.listRuns(bot.id)).runs.map((r) => r.id)).toEqual(["run-cache-1"]);
+        expect(openMock).not.toHaveBeenCalled();
+        expect(readdirMock).not.toHaveBeenCalled();
+
+        // Subsequent mutation writes through immediately and keeps cache coherent.
+        yield* homes.writeSoul(bot.id, "# Cached\n\nUpdated description.");
+        const listAfter = yield* homes.list();
+        expect(listAfter[0]?.description).toBe("Updated description.");
+        yield* homes.remove(bot.id);
+        expect(yield* homes.list()).toEqual([]);
+        expect(yield* homes.byThread("cached-thread")).toBeNull();
+      }),
+    ),
 );

@@ -44,9 +44,17 @@ describe("Android workspace navigation colors", () => {
         [false, true],
       ] as const) {
         expectVisibleSelection(androidWorkspaceNavigationColors(variables, rail, floating));
+        expectVisibleSelection(
+          androidWorkspaceNavigationColors(variables, rail, floating, themeId),
+        );
       }
       if (appearance === "dark") {
-        const pill = androidWorkspaceNavigationColors(variables, false, true).containerColor;
+        const pill = androidWorkspaceNavigationColors(
+          variables,
+          false,
+          true,
+          themeId,
+        ).containerColor;
         for (const surface of ["--color-screen", "--color-grouped-card"] as const) {
           expect(contrast(pill, variables[surface]), surface).toBeGreaterThanOrEqual(1.25);
         }

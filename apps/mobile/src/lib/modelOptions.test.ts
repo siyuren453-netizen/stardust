@@ -1152,6 +1152,12 @@ describe("formatMobileModelDisplayName", () => {
       "Gemini Pro Orchestrator Neon",
     );
     expect(formatMobileModelDisplayName("claude-opus-4-6")).toBe("Claude Opus 4.6");
+    expect(formatMobileModelDisplayName("claude-opus-5-6")).toBe("Claude Opus 5.6");
+    expect(formatMobileModelDisplayName("claude-sonnet-5-6")).toBe("Claude Sonnet 5.6");
+    expect(formatMobileModelDisplayName("opus-5.6")).toBe("Claude Opus 5.6");
+    expect(formatMobileModelDisplayName("sonnet-5-6")).toBe("Claude Sonnet 5.6");
+    expect(formatMobileModelDisplayName("anthropic/claude-opus-5.6")).toBe("Claude Opus 5.6");
+    expect(normalizeModelDisplayName("Claude Opus 5-6")).toBe("Claude Opus 5.6");
     expect(formatMobileModelDisplayName("swe-2")).toBe("SWE 2");
   });
 

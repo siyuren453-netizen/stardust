@@ -14285,6 +14285,176 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.live(
+    "defaults Antigravity sessions to a 30-minute idleTimeoutMs and honors explicit flavor overrides",
+    () =>
+      Effect.gen(function* () {
+        const selfInvocation = yield* resolveSelfInvocation();
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+
+        const makeSession = Effect.fn(function* (
+          name: string,
+          flavorOverrides: Partial<AcpAdapterV2Flavor>,
+        ) {
+          const instanceId = ProviderInstanceId.make(`acp-timeout-${name}`);
+          const adapter = yield* makeAcpAdapterV2({
+            instanceId,
+            selfInvocation,
+            flavor: {
+              driver: ACP_TEST_DRIVER,
+              capabilities: AcpProviderCapabilitiesV2,
+              makeRuntime: makeMockRuntime({ childProcessSpawner, mockAgentPath }),
+              ...flavorOverrides,
+            },
+          });
+          return yield* adapter.openSession({
+            threadId: ThreadId.make(`thread-timeout-${name}`),
+            providerSessionId: ProviderSessionId.make(`session-timeout-${name}`),
+            modelSelection: { instanceId, model: "default" },
+            runtimePolicy,
+          });
+        });
+
+        const antigravityDefault = yield* makeSession("ag-default", {
+          runtimeHarness: "Antigravity",
+        });
+        const antigravityCustom = yield* makeSession("ag-custom", {
+          runtimeHarness: "Antigravity",
+          idleTimeoutMs: 5 * 60_000,
+        });
+        const genericDefault = yield* makeSession("generic", {});
+
+        assert.equal(
+          (antigravityDefault as { readonly idleTimeoutMs?: number }).idleTimeoutMs,
+          30 * 60_000,
+        );
+        assert.equal(
+          (antigravityCustom as { readonly idleTimeoutMs?: number }).idleTimeoutMs,
+          5 * 60_000,
+        );
+        assert.isUndefined((genericDefault as { readonly idleTimeoutMs?: number }).idleTimeoutMs);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live(
+    "skips duplicate system instructions on reopened or resumed sessions until mode changes",
+    () =>
+      Effect.gen(function* () {
+        const selfInvocation = yield* resolveSelfInvocation();
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-reopen-no-dup");
+        const threadId = ThreadId.make("thread-acp-reopen-no-dup");
+        const promptTexts: Array<string> = [];
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            runtimeHarness: "Antigravity",
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                prompt: (payload) =>
+                  Effect.sync(() => {
+                    promptTexts.push(
+                      payload.prompt
+                        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                        .join("\n"),
+                    );
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+        });
+        const defaultPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const planPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "plan",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+
+        // Reopened session via initialNativeThreadId omits duplicate system instructions on Turn 1.
+        const reopened = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-reopen-1"),
+          modelSelection,
+          runtimePolicy: defaultPolicy,
+          initialNativeThreadId: "persisted-reopen-session",
+        });
+        const providerThread = yield* reopened.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: defaultPolicy,
+        });
+        const runTurn = (
+          session: typeof reopened,
+          ordinal: number,
+          runtimePolicy: typeof defaultPolicy,
+          messageText: string,
+        ) =>
+          Effect.gen(function* () {
+            yield* session.startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+                messageText,
+              }),
+            );
+            yield* session.events.pipe(
+              Stream.takeUntil((event) => event.type === "turn.terminal"),
+              Stream.runDrain,
+            );
+          });
+
+        yield* runTurn(reopened, 1, defaultPolicy, "Continue existing session");
+        assert.notInclude(promptTexts[0] ?? "", "<t3_code_instructions>");
+        assert.notInclude(promptTexts[0] ?? "", "<runtime_info>");
+        assert.include(promptTexts[0] ?? "", "Continue existing session");
+
+        // Changing interaction mode on the next turn re-injects the updated mode instruction.
+        yield* runTurn(reopened, 2, planPolicy, "Switch to planning");
+        assert.include(promptTexts[1] ?? "", "T3 Code interaction mode: Plan");
+
+        // Fresh session explicitly calling resumeThread also omits duplicate instructions.
+        const resumed = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-reopen-2"),
+          modelSelection,
+          runtimePolicy: defaultPolicy,
+        });
+        yield* resumed.resumeThread({
+          threadId,
+          providerThread,
+          modelSelection,
+          runtimePolicy: defaultPolicy,
+        });
+        yield* runTurn(resumed, 3, defaultPolicy, "Resumed turn");
+        assert.notInclude(promptTexts[2] ?? "", "<t3_code_instructions>");
+        assert.notInclude(promptTexts[2] ?? "", "<runtime_info>");
+        assert.include(promptTexts[2] ?? "", "Resumed turn");
+      }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("acpPostSettleContinuationOfferEvidence", () => {

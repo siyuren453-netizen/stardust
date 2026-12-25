@@ -78,8 +78,6 @@ interface AppearancePreferencesContextValue {
   readonly setMathRenderingEnabled: (value: boolean) => void;
   readonly keepScreenAwake: boolean;
   readonly setKeepScreenAwake: (value: boolean) => void;
-  readonly statusFoxEnabled: boolean;
-  readonly setStatusFoxEnabled: (value: boolean) => void;
   readonly reduceMotionMode: "system" | "on" | "off";
   readonly setReduceMotionMode: (value: "system" | "on" | "off") => void;
 }
@@ -336,9 +334,6 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     updatePreferences({ keepScreenAwake: value });
   };
 
-  const statusFoxEnabled = storedPreferences?.statusFoxEnabled !== false;
-  const setStatusFoxEnabled = (value: boolean) => updatePreferences({ statusFoxEnabled: value });
-
   const reduceMotionMode = storedPreferences?.reduceMotionMode ?? "system";
   const setReduceMotionMode = (value: "system" | "on" | "off") =>
     updatePreferences({ reduceMotionMode: value });
@@ -369,8 +364,6 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setMathRenderingEnabled,
       keepScreenAwake,
       setKeepScreenAwake,
-      statusFoxEnabled,
-      setStatusFoxEnabled,
       reduceMotionMode,
       setReduceMotionMode,
     }),
@@ -398,8 +391,6 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setMathRenderingEnabled,
       keepScreenAwake,
       setKeepScreenAwake,
-      statusFoxEnabled,
-      setStatusFoxEnabled,
       reduceMotionMode,
       setReduceMotionMode,
     ],

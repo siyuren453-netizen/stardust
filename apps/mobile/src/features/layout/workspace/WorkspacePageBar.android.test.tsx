@@ -1,5 +1,6 @@
 import * as NodeVM from "node:vm";
 import { MailScreen } from "../../../custom/MailScreen";
+import { clearMailButlerCache } from "../../../custom/mailButlerHelpers";
 import type { AppBarProps } from "../../../components/ui/AppBar.types";
 import { NavigationContext } from "@react-navigation/native";
 import { act, type ReactElement, type ReactNode } from "react";
@@ -32,6 +33,7 @@ vi.mock("../../../custom/mailButlerClient", () => ({
   getMailButlerStatus: async () => ({ installed: true, accounts: [], folders: [], totalUnread: 0 }),
   getMailButlerMessages: probe.messages,
   getMailButlerDetail: probe.detail,
+  downloadMailButlerAttachment: vi.fn(),
   translateMailDetail: probe.translate,
   readableTextFromDetail: () => "Original text",
   syncMailButler: vi.fn(),
@@ -39,6 +41,17 @@ vi.mock("../../../custom/mailButlerClient", () => ({
   maskEmailAddress: (email: string) => `${email.slice(0, 2)}•••`,
   formatMailReference: (detail: { subject: string; uid: string }) =>
     `[${detail.subject}] UID ${detail.uid}`,
+}));
+vi.mock("../../../custom/fileTransferScreenPlatform", () => ({
+  openOrShareTransferLocalFileAsync: vi.fn().mockResolvedValue(null),
+}));
+vi.mock("../../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
+vi.mock("../../../components/ui/AppActivityIndicator", () => ({
+  AppActivityIndicator: () => null,
+}));
+vi.mock("../../../components/ui/Dialog", () => ({ alert: vi.fn(), confirm: vi.fn() }));
+vi.mock("react-native-gesture-handler/ReanimatedSwipeable", () => ({
+  default: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: probe.copy }));
 vi.mock("@legendapp/list/react-native", () => ({
@@ -362,6 +375,7 @@ describe("Mail workspace navigation and body", () => {
 
   const page = { items: [{ ...baseDetail, snippet: "first" }], total: 3, hasMore: true };
   async function renderMail() {
+    clearMailButlerCache();
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     probe.messages.mockReset().mockResolvedValue(page);
     probe.detail.mockReset().mockResolvedValue(baseDetail);

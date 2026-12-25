@@ -1581,8 +1581,12 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
   );
 
   it("wraps HUD popover footer actions cleanly inside 356px without clipping and avoids hardcoded cobalt/warning colors on non-stardust themes", async () => {
-    using _theme = quotaTheme("ember");
-    document.documentElement.classList.add("dark");
+    const root = document.documentElement;
+    const previousStyle = root.getAttribute("style");
+    const previousThemeId = root.getAttribute("data-theme-id");
+    const hadDark = root.classList.contains("dark");
+    root.classList.add("dark");
+    applyThemePalette("grove", "dark");
     await page.viewport(1440, 900);
     const sixAccounts: readonly QuotaAccount[] = [
       ...accounts,
@@ -1640,6 +1644,8 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
       expect(warnText).not.toBe("#fbbf24");
       expect(warnText).not.toBe("#9a4306");
 
+      expect(popup.querySelectorAll("[data-usage-pace]").length).toBeGreaterThan(0);
+
       const claudeRing = screen.container.querySelector<SVGSVGElement>(
         '[data-quota-capsule-trigger] svg[data-driver="claudeAgent"]',
       );
@@ -1648,7 +1654,11 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
       const healthyColor = getComputedStyle(popup).getPropertyValue("--q-ok").trim();
       expect(ringColor).toBe(healthyColor);
     } finally {
-      document.documentElement.classList.remove("dark");
+      root.classList.toggle("dark", hadDark);
+      if (previousStyle === null) root.removeAttribute("style");
+      else root.setAttribute("style", previousStyle);
+      if (previousThemeId === null) root.removeAttribute("data-theme-id");
+      else root.setAttribute("data-theme-id", previousThemeId);
     }
   });
 

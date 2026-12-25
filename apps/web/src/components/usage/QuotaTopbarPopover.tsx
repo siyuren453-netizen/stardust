@@ -3,7 +3,7 @@ import { Toggle } from "../ui/toggle-group";
 import { useGT, useMessages } from "gt-react";
 import { formatUsageErrorForClient } from "@t3tools/shared/usageFormatCopy";
 import { ProviderDriverKind, type ServerProviderUsageWindow } from "@t3tools/contracts";
-import { remainingPercent } from "@t3tools/shared/usageLimits";
+import { paceRemainingPercent, remainingPercent } from "@t3tools/shared/usageLimits";
 import {
   ArrowDownIcon,
   ArrowLeftIcon,
@@ -282,6 +282,17 @@ function NameTip({ account, label }: { readonly account: QuotaAccount; readonly 
   );
 }
 
+function pacePercentForWindow(
+  usageWindow: ServerProviderUsageWindow | null | undefined,
+  now: number,
+): number | null {
+  if (!usageWindow) return null;
+  const resetAt =
+    usageWindow.resetsAt === undefined ? Number.NaN : Date.parse(usageWindow.resetsAt);
+  if (resetAt <= now) return null;
+  return paceRemainingPercent(usageWindow, now);
+}
+
 function CodexPoolWindowBar({
   window: usageWindow,
   now,
@@ -295,6 +306,7 @@ function CodexPoolWindowBar({
   const resetAt =
     usageWindow.resetsAt === undefined ? Number.NaN : Date.parse(usageWindow.resetsAt);
   const percent = resetAt <= now ? 100 : remainingPercent(usageWindow);
+  const paceLeft = pacePercentForWindow(usageWindow, now);
   const tone = poolWindowTone(percent);
   const label = compactQuotaWindowLabel(usageWindow, "codex", locale, qt);
   const resetsIn = formatQuotaResetCountdown(usageWindow, now, qt, "row");
@@ -325,6 +337,14 @@ function CodexPoolWindowBar({
               } as CSSProperties
             }
           />
+          {paceLeft !== null ? (
+            <span
+              aria-hidden
+              data-usage-pace={paceLeft}
+              className="quota-account-pace-tick"
+              style={{ left: `${paceLeft}%` }}
+            />
+          ) : null}
         </span>
       </div>
     </div>
@@ -758,6 +778,7 @@ function SidebarQuotaWindowRow({
   const resetAt =
     usageWindow.resetsAt === undefined ? Number.NaN : Date.parse(usageWindow.resetsAt);
   const percent = resetAt <= now ? 100 : remainingPercent(usageWindow);
+  const paceLeft = pacePercentForWindow(usageWindow, now);
   const tone = poolWindowTone(percent);
   const barTone = resolveQuotaVisualTone({ remaining: percent });
   const label = compactQuotaWindowLabel(usageWindow, driver, locale, qt);
@@ -795,6 +816,14 @@ function SidebarQuotaWindowRow({
             } as CSSProperties
           }
         />
+        {paceLeft !== null ? (
+          <span
+            aria-hidden
+            data-usage-pace={paceLeft}
+            className={styles["qh-pace-tick"]}
+            style={{ left: `${paceLeft}%` }}
+          />
+        ) : null}
       </span>
     </div>
   );
@@ -1140,6 +1169,12 @@ export function QuotaTopbarPopover({
                     : primaryPoolStatus.remaining !== null
                       ? `${primaryPoolStatus.remaining}%${poolReset ? ` · ${poolReset}` : ""}`
                       : t("No quota data");
+                  const primaryPoolPaceLeft =
+                    !isMultiCodex &&
+                    primaryPoolStatus.state !== "stale" &&
+                    primaryPoolStatus.state !== "reset"
+                      ? pacePercentForWindow(primaryPoolWindow, now)
+                      : null;
                   return (
                     <div
                       key={account.id}
@@ -1191,6 +1226,14 @@ export function QuotaTopbarPopover({
                                 : "0%",
                           }}
                         />
+                        {primaryPoolPaceLeft !== null ? (
+                          <span
+                            aria-hidden
+                            data-usage-pace={primaryPoolPaceLeft}
+                            className={styles["qh-pace-tick"]}
+                            style={{ left: `${primaryPoolPaceLeft}%` }}
+                          />
+                        ) : null}
                       </span>
                       {extraWindows.length > 0 ? (
                         <div className={styles["qh-sub-windows"]}>
@@ -1201,6 +1244,12 @@ export function QuotaTopbarPopover({
                             );
                             const extraTone = resolveQuotaVisualTone({ remaining: left });
                             const extraReset = formatQuotaResetCountdown(extra, now, qt, "row");
+                            const extraPaceLeft =
+                              !isMultiCodex &&
+                              primaryPoolStatus.state !== "stale" &&
+                              primaryPoolStatus.state !== "reset"
+                                ? pacePercentForWindow(extra, now)
+                                : null;
                             return (
                               <div
                                 key={`${extra.kind}:${extra.id}`}
@@ -1217,6 +1266,14 @@ export function QuotaTopbarPopover({
                                     data-tone={extraTone}
                                     style={{ width: left > 0 ? `max(3px, ${left}%)` : "0%" }}
                                   />
+                                  {extraPaceLeft !== null ? (
+                                    <span
+                                      aria-hidden
+                                      data-usage-pace={extraPaceLeft}
+                                      className={styles["qh-pace-tick"]}
+                                      style={{ left: `${extraPaceLeft}%` }}
+                                    />
+                                  ) : null}
                                 </span>
                                 <span className={styles["qh-sub-window-pct"]} data-tone={extraTone}>
                                   {left}%
@@ -1277,6 +1334,10 @@ export function QuotaTopbarPopover({
                         ? `${primaryStatus.remaining}% · ${copy("Refresh due")}`
                         : `${primaryStatus.remaining}%${primaryReset ? ` · ${primaryReset}` : ""}`;
                 const extraWindows = windows.filter((w) => w !== primaryWin);
+                const primaryPaceLeft =
+                  primaryStatus.state !== "stale" && primaryStatus.state !== "reset"
+                    ? pacePercentForWindow(primaryWin, now)
+                    : null;
                 const note = !account.connected
                   ? copy("Offline · showing cached data")
                   : account.failed
@@ -1323,6 +1384,14 @@ export function QuotaTopbarPopover({
                                 : "0%",
                           }}
                         />
+                        {primaryPaceLeft !== null ? (
+                          <span
+                            aria-hidden
+                            data-usage-pace={primaryPaceLeft}
+                            className={styles["qh-pace-tick"]}
+                            style={{ left: `${primaryPaceLeft}%` }}
+                          />
+                        ) : null}
                       </span>
                     ) : null}
                     {!blocked && extraWindows.length > 0 ? (
@@ -1334,6 +1403,10 @@ export function QuotaTopbarPopover({
                             state: primaryStatus.state,
                           });
                           const wReset = formatQuotaResetCountdown(w, now, qt, "row");
+                          const wPaceLeft =
+                            primaryStatus.state !== "stale" && primaryStatus.state !== "reset"
+                              ? pacePercentForWindow(w, now)
+                              : null;
                           return (
                             <div
                               className={styles["qh-sub-window"]}
@@ -1350,6 +1423,14 @@ export function QuotaTopbarPopover({
                                   data-tone={wTone}
                                   style={{ width: left > 0 ? `max(3px, ${left}%)` : "0%" }}
                                 />
+                                {wPaceLeft !== null ? (
+                                  <span
+                                    aria-hidden
+                                    data-usage-pace={wPaceLeft}
+                                    className={styles["qh-pace-tick"]}
+                                    style={{ left: `${wPaceLeft}%` }}
+                                  />
+                                ) : null}
                               </span>
                               <span className={styles["qh-sub-window-pct"]} data-tone={wTone}>
                                 {left}%

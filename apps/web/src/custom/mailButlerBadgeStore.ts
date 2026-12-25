@@ -1,30 +1,11 @@
-import { useEffect, useSyncExternalStore } from "react";
-import { getMailButlerStatus } from "./mailButlerClient";
+import { useSyncExternalStore } from "react";
+import { consumeCustomEvents } from "./customEventsClient";
+import { getMailButlerStatus, type MailStatus } from "./mailButlerClient";
 
-interface MailButlerBadgeState {
-  readonly unreadCount: number;
-}
-
-const INITIAL_MAIL_BADGE: MailButlerBadgeState = Object.freeze({ unreadCount: 0 });
 const listeners = new Set<() => void>();
-let currentBadge: MailButlerBadgeState = INITIAL_MAIL_BADGE;
-let badgeInitialized = false;
-let badgeRefreshInFlight: Promise<void> | null = null;
-let lastBadgeRefreshAt = 0;
-const BADGE_REFRESH_INTERVAL_MS = 30_000;
-
-function refreshMailButlerBadge(force = false): void {
-  const now = Date.now();
-  if (!force && (now - lastBadgeRefreshAt < BADGE_REFRESH_INTERVAL_MS || badgeRefreshInFlight))
-    return;
-  lastBadgeRefreshAt = now;
-  badgeRefreshInFlight = getMailButlerStatus()
-    .then((status) => publishMailButlerBadge(status.totalUnread))
-    .catch(() => {})
-    .finally(() => {
-      badgeRefreshInFlight = null;
-    });
-}
+const refreshListeners = new Set<(status: MailStatus) => void>();
+let currentBadge = { unreadCount: 0 };
+const BADGE_REFRESH_INTERVAL_MS = 3 * 60_000;
 
 export function publishMailButlerBadge(unreadCount: number): void {
   const next = Math.max(0, Math.trunc(unreadCount));
@@ -33,31 +14,83 @@ export function publishMailButlerBadge(unreadCount: number): void {
   for (const listener of listeners) listener();
 }
 
-function subscribeMailButlerBadge(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+let stop: (() => void) | undefined;
+
+function ensureWatching() {
+  stop ??= watchMail();
 }
 
-function getMailButlerBadgeSnapshot(): MailButlerBadgeState {
-  return currentBadge;
+function stopWatchingIfIdle() {
+  if (listeners.size === 0 && refreshListeners.size === 0) {
+    stop?.();
+    stop = undefined;
+  }
 }
 
-export function useMailButlerBadge(): MailButlerBadgeState {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the external status refresh and visibility listener in sync while the rail is mounted
-  useEffect(() => {
-    if (!badgeInitialized) {
-      badgeInitialized = true;
-      refreshMailButlerBadge(true);
+export function subscribeMailRefresh(listener: (status: MailStatus) => void) {
+  refreshListeners.add(listener);
+  ensureWatching();
+  return () => {
+    refreshListeners.delete(listener);
+    stopWatchingIfIdle();
+  };
+}
+
+function watchMail() {
+  const controller = new AbortController();
+  let refreshing = false;
+  let pending = false;
+  const refresh = async () => {
+    if (document.visibilityState !== "visible") return;
+    if (refreshing) {
+      pending = true;
+      return;
     }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") refreshMailButlerBadge();
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
-  }, []);
-  return useSyncExternalStore(
-    subscribeMailButlerBadge,
-    getMailButlerBadgeSnapshot,
-    () => INITIAL_MAIL_BADGE,
-  );
+    refreshing = true;
+    try {
+      const status = await getMailButlerStatus();
+      if (controller.signal.aborted) return;
+      publishMailButlerBadge(status.totalUnread);
+      for (const listener of refreshListeners) listener(status);
+    } catch (error) {
+      console.warn("Mail status refresh failed", error);
+    } finally {
+      refreshing = false;
+      if (pending && !controller.signal.aborted) {
+        pending = false;
+        void refresh();
+      }
+    }
+  };
+  void refresh();
+  void consumeCustomEvents({
+    topic: "mail-butler",
+    signal: controller.signal,
+    onMessage: (_payload, kind) => {
+      if (kind === "update") void refresh();
+    },
+    onReconnect: refresh,
+  }).catch((error) => {
+    if (!controller.signal.aborted) console.warn("Mail events unavailable", error);
+  });
+  const interval = window.setInterval(refresh, BADGE_REFRESH_INTERVAL_MS);
+  document.addEventListener("visibilitychange", refresh);
+  return () => {
+    controller.abort();
+    window.clearInterval(interval);
+    document.removeEventListener("visibilitychange", refresh);
+  };
+}
+
+function subscribeMailButlerBadge(listener: () => void) {
+  listeners.add(listener);
+  ensureWatching();
+  return () => {
+    listeners.delete(listener);
+    stopWatchingIfIdle();
+  };
+}
+
+export function useMailButlerBadge() {
+  return useSyncExternalStore(subscribeMailButlerBadge, () => currentBadge);
 }

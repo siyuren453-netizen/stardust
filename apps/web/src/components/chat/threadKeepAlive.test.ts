@@ -3,8 +3,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { DraftId } from "../../composerDraftStore";
 import {
+  IDLE_KEEP_ALIVE_UTILITY_PAGES,
+  IDLE_KEPT_ALIVE_TIMELINES,
+  MAX_KEEP_ALIVE_UTILITY_PAGES,
   MAX_KEPT_ALIVE_TIMELINES,
   reconcileKeepAliveTimelines,
+  reconcileKeepAliveUtilityPages,
   resolveParkedThreadTarget,
   threadRouteTargetKey,
   type KeepAliveTimelineSlot,
@@ -165,5 +169,70 @@ describe("threadKeepAlive", () => {
       isThreadEvicted: (key) => key === "env-local/a",
     });
     expect(slots.map((slot) => slot.threadKey)).toEqual(["env-local/b"]);
+  });
+
+  it("shrinks inactive timelines (3 -> 1) and utility pages (2 -> 0) when idle and restores on foreground", () => {
+    let slots: ReadonlyArray<KeepAliveTimelineSlot> = [];
+    slots = reconcileKeepAliveTimelines({
+      currentSlots: slots,
+      activeThreadKey: "env-local/a",
+      activeIsDraft: false,
+      nextSeq: 1,
+    });
+    slots = reconcileKeepAliveTimelines({
+      currentSlots: slots,
+      activeThreadKey: "env-local/b",
+      activeIsDraft: false,
+      nextSeq: 2,
+    });
+    slots = reconcileKeepAliveTimelines({
+      currentSlots: slots,
+      activeThreadKey: "env-local/c",
+      activeIsDraft: false,
+      nextSeq: 3,
+    });
+    expect(slots).toHaveLength(MAX_KEPT_ALIVE_TIMELINES);
+
+    // Idle shrink drops inactive timelines, keeping only the active slot.
+    slots = reconcileKeepAliveTimelines({
+      currentSlots: slots,
+      activeThreadKey: "env-local/c",
+      activeIsDraft: false,
+      nextSeq: 3,
+      maxServerSlots: IDLE_KEPT_ALIVE_TIMELINES,
+    });
+    expect(slots.map((slot) => slot.threadKey)).toEqual(["env-local/c"]);
+
+    // Returning to foreground allows warming up to MAX_KEPT_ALIVE_TIMELINES again.
+    slots = reconcileKeepAliveTimelines({
+      currentSlots: slots,
+      activeThreadKey: "env-local/d",
+      activeIsDraft: false,
+      nextSeq: 4,
+      maxServerSlots: MAX_KEPT_ALIVE_TIMELINES,
+    });
+    expect(slots.map((slot) => slot.threadKey)).toEqual(["env-local/c", "env-local/d"]);
+
+    // Utility pages: normal keeps 2, idle shrinks inactive slots to 0 while keeping visible page if active.
+    let pages: readonly string[] = [];
+    pages = reconcileKeepAliveUtilityPages(pages, "overview", MAX_KEEP_ALIVE_UTILITY_PAGES);
+    pages = reconcileKeepAliveUtilityPages(pages, "mail", MAX_KEEP_ALIVE_UTILITY_PAGES);
+    expect(pages).toEqual(["overview", "mail"]);
+
+    // While viewing a chat thread (activePage === null), idle drops utility pages from 2 to 0.
+    const shrunkWhileOnChat = reconcileKeepAliveUtilityPages(
+      pages,
+      null,
+      IDLE_KEEP_ALIVE_UTILITY_PAGES,
+    );
+    expect(shrunkWhileOnChat).toEqual([]);
+
+    // While viewing a utility page (e.g. unfocused second monitor), idle keeps only that visible page.
+    const shrunkWhileOnMail = reconcileKeepAliveUtilityPages(
+      pages,
+      "mail",
+      IDLE_KEEP_ALIVE_UTILITY_PAGES,
+    );
+    expect(shrunkWhileOnMail).toEqual(["mail"]);
   });
 });

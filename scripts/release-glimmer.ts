@@ -45,6 +45,11 @@ const platforms = ["win", "mac", "android", "ios"] as const;
 type Platform = (typeof platforms)[number];
 type AssetKey = keyof ReturnType<typeof glimmerAssetNames>;
 const cloudWorkflows = {
+  win: {
+    workflow: "glimmer-windows-setup.yml",
+    title: "Glimmer Windows",
+    artifact: "Glimmer-Windows-setup",
+  },
   mac: { workflow: "glimmer-macos-dmg.yml", title: "Glimmer macOS", artifact: "Glimmer-macOS-dmg" },
   android: {
     workflow: "glimmer-android-apk.yml",
@@ -56,7 +61,7 @@ const cloudWorkflows = {
     title: "Glimmer iOS release",
     artifact: "Glimmer-iOS-unsigned-release",
   },
-};
+} as const;
 
 const rows = (value: unknown) => (Array.isArray(value) ? value.map(fields) : []);
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -134,6 +139,8 @@ const cli = Command.make("release-glimmer", {
   updateLocal: Flag.Boolean("update-local").pipe(Flag.withDefault(false)),
   skipTests: Flag.Boolean("skip-tests").pipe(Flag.withDefault(false)),
   localAndroid: Flag.Boolean("local-android").pipe(Flag.withDefault(false)),
+  localMac: Flag.Boolean("local-mac").pipe(Flag.withDefault(false)),
+  localIos: Flag.Boolean("local-ios").pipe(Flag.withDefault(false)),
   windowsArtifact: Flag.String("windows-artifact").pipe(
     Flag.optional,
     Flag.withDescription("需有本仓库当前提交的 GitHub 构建证明的 Windows 安装包路径。"),
@@ -147,6 +154,7 @@ const cli = Command.make("release-glimmer", {
       const host = yield* HostProcess.Platform;
       const hostEnv = yield* HostProcess.Environment;
       const windows = host === "win32";
+      const desktopProductName = hostEnv.T3CODE_DESKTOP_PRODUCT_NAME?.trim() || "Glimmer";
       const command = (tool: string, args: ReadonlyArray<string>, stream = false) =>
         runTool(tool, args, { cwd: root, stream }).pipe(Effect.map(({ stdout }) => stdout));
       const git = (...args: string[]) => command("git", args);
@@ -227,18 +235,14 @@ const cli = Command.make("release-glimmer", {
           `校验通过。将同步 ${mismatches.length} 个版本清单，构建或复用 ${keys.map((key) => names[key]).join("、")}。`,
         );
         if (currentBranch !== branch) yield* Console.warn(`正式发版请切换到 ${branch}。`);
-        if (!windows && selected.includes("win") && !windowsArtifact)
-          yield* Console.warn(
-            "正式发版时请用 --windows-artifact 提供有当前提交构建证明的 Windows 安装包。",
-          );
+        if (selected.includes("mac") && options.localMac && host !== "darwin")
+          yield* Console.warn("--local-mac 仅支持在 macOS 上执行。");
         return;
       }
       if (currentBranch !== branch)
         return yield* new GlimmerScriptError({ message: `正式发版须在 ${branch} 分支执行。` });
-      if (!windows && selected.includes("win") && !windowsArtifact)
-        return yield* new GlimmerScriptError({
-          message: "请用 --windows-artifact 提供已构建的 Windows 安装包，或在 Windows 上运行。",
-        });
+      if (selected.includes("mac") && options.localMac && host !== "darwin")
+        return yield* new GlimmerScriptError({ message: "--local-mac 需要在 macOS 上执行。" });
       if (
         selected.includes("android") &&
         options.localAndroid &&
@@ -388,9 +392,7 @@ const cli = Command.make("release-glimmer", {
         hashes.set(key, hash);
       });
 
-      const download = Effect.fn("Glimmer.release.download")(function* (
-        platform: Exclude<Platform, "win">,
-      ) {
+      const download = Effect.fn("Glimmer.release.download")(function* (platform: Platform) {
         const spec = cloudWorkflows[platform];
         const findRun = Effect.gen(function* () {
           const result = yield* gh(
@@ -436,7 +438,7 @@ const cli = Command.make("release-glimmer", {
             branch,
             "-f",
             `app_version=${version}`,
-            ...(platform === "mac" ? [] : ["-f", "production=true"]),
+            ...(platform === "mac" || platform === "win" ? [] : ["-f", "production=true"]),
           );
           runId = dispatch.match(/\/actions\/runs\/(\d+)/u)?.[1];
           for (let attempt = 0; !runId && attempt < 12; attempt++) {
@@ -468,7 +470,35 @@ const cli = Command.make("release-glimmer", {
         });
         yield* gh("run", "download", runId, "-R", repository, "-n", spec.artifact, "-D", dir);
         if (platform === "mac") yield* save("macZip", path.join(dir, names.macZip));
-        else
+        else if (platform === "win") {
+          const setup = path.join(dir, names.win);
+          const shaFile = `${setup}.sha256`;
+          if (yield* fs.exists(shaFile)) {
+            const expectedSha = (yield* fs.readFileString(shaFile))
+              .trim()
+              .split(/\s+/u)[0]
+              ?.toLowerCase();
+            if (
+              !expectedSha ||
+              !/^[a-f0-9]{64}$/u.test(expectedSha) ||
+              (yield* fileHash(setup)) !== expectedSha
+            ) {
+              return yield* new GlimmerScriptError({
+                message: `Windows 云端产物的 SHA-256 校验失败：${names.win}`,
+              });
+            }
+          }
+          const bytes = yield* fs.readFile(setup);
+          const valid = yield* Effect.try({
+            try: () => matchesWindowsVersion(bytes, version),
+            catch: () =>
+              new GlimmerScriptError({ message: "无法读取 Windows 安装包的 PE 版本信息。" }),
+          });
+          if (!valid)
+            return yield* new GlimmerScriptError({
+              message: "Windows 安装包版本与当前发版不符。",
+            });
+        } else
           yield* command("node", [
             ".github/scripts/glimmer-mobile-artifact.mjs",
             "verify",
@@ -488,6 +518,8 @@ const cli = Command.make("release-glimmer", {
         if (platform === "win") {
           if (windowsArtifact) {
             yield* save("win", path.resolve(root, windowsArtifact));
+          } else if (!windows) {
+            if (!hashes.has("win")) yield* download("win");
           } else {
             const earlierHash = yield* readReceipt(portableReceipt);
             const ready =
@@ -524,19 +556,55 @@ const cli = Command.make("release-glimmer", {
                   stream: true,
                   env: {
                     ...(safeTemp ? { TEMP: safeTemp, TMP: safeTemp, TMPDIR: safeTemp } : {}),
+                    T3CODE_DESKTOP_PRODUCT_NAME: desktopProductName,
                     T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true",
                   },
                 },
               );
               yield* windowsProductVersion(version, portable);
               yield* fs.writeFileString(portableReceipt, `${yield* fileHash(portable)}\n`);
-              const setup = path.join(nextDir, `Stardust-v${version}-Windows-x64-Setup.exe`);
+              const glimmerSetup = path.join(nextDir, names.win);
+              const legacySetup = path.join(nextDir, `Stardust-v${version}-Windows-x64-Setup.exe`);
+              const setup = (yield* fs.exists(glimmerSetup)) ? glimmerSetup : legacySetup;
               yield* windowsProductVersion(version, setup);
               yield* save("win", setup);
             }
           }
         } else if (!hashes.has(platform)) {
-          if (platform === "android" && options.localAndroid) {
+          if (platform === "mac" && options.localMac) {
+            const macOutDir = path.join(releaseRoot, "glimmer-mac");
+            yield* runTool(
+              "node",
+              [
+                "scripts/build-desktop-artifact.ts",
+                "--platform",
+                "mac",
+                "--arch",
+                "arm64",
+                "--target",
+                "dmg",
+                "--no-signed",
+                "--output-dir",
+                macOutDir,
+                "--build-version",
+                version,
+              ],
+              {
+                cwd: root,
+                stream: true,
+                env: {
+                  COPYFILE_DISABLE: "1",
+                  T3CODE_DESKTOP_PRODUCT_NAME: desktopProductName,
+                  T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true",
+                  T3CODE_TELEMETRY_ENABLED: "false",
+                  VITE_RELEASE_CHANNEL: "stable",
+                  T3CODE_DESKTOP_WEB_ASSET_BRAND: "production",
+                },
+              },
+            );
+            yield* save("macZip", path.join(macOutDir, names.macZip));
+            yield* save("mac", path.join(macOutDir, names.mac));
+          } else if (platform === "android" && options.localAndroid) {
             const built = path.join(stage, names.android);
             yield* command(
               "node",
@@ -544,6 +612,14 @@ const cli = Command.make("release-glimmer", {
               true,
             );
             yield* save("android", built);
+          } else if (platform === "ios" && options.localIos) {
+            const built = path.join(stage, names.ios);
+            yield* command(
+              "node",
+              ["scripts/repack-ios-ipa.ts", "--version", version, "--out-ipa", built],
+              true,
+            );
+            yield* save("ios", built);
           } else {
             yield* download(platform);
           }
@@ -552,14 +628,17 @@ const cli = Command.make("release-glimmer", {
       // Cloud jobs have distinct artifact directories. Keep local builds serialized because
       // they share the workspace; never tag until all selected artifacts are verified.
       const local = (platform: Platform) =>
-        platform === "win" || (platform === "android" && options.localAndroid);
+        (platform === "win" && (windows || Boolean(windowsArtifact))) ||
+        (platform === "mac" && options.localMac) ||
+        (platform === "android" && options.localAndroid) ||
+        (platform === "ios" && options.localIos);
       yield* Effect.all(
         [
           Effect.forEach(selected.filter(local), build, { concurrency: 1, discard: true }),
           Effect.forEach(
             selected.filter((item) => !local(item)),
             build,
-            { concurrency: 3, discard: true },
+            { concurrency: 4, discard: true },
           ),
         ],
         { concurrency: 2, discard: true },

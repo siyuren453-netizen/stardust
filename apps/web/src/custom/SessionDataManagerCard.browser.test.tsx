@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   getSessionDataOverview: vi.fn(),
   deleteSessionThreads: vi.fn(),
   compactSessionDatabase: vi.fn(),
+  requestSessionReclaim: vi.fn(),
   cleanProviderSessionData: vi.fn(),
 }));
 
@@ -22,6 +23,7 @@ vi.mock(import("./sessionDataClient"), async (original) => {
     getSessionDataOverview: mocks.getSessionDataOverview,
     deleteSessionThreads: mocks.deleteSessionThreads,
     compactSessionDatabase: mocks.compactSessionDatabase,
+    requestSessionReclaim: mocks.requestSessionReclaim,
     cleanProviderSessionData: mocks.cleanProviderSessionData,
   };
 });
@@ -49,7 +51,23 @@ function setupMocks() {
     data: {
       scannedAt: "2026-01-01T00:00:00.000Z",
       totalBytes: 2048,
+      reclaimScheduled: false,
+      heavyDataDir: {
+        configuredPath: "/Volumes/SSD/data",
+        activePath: null,
+        mounted: false,
+        warning: null,
+      },
       database: {
+        breakdown: {
+          turnItemsBytes: 1,
+          nodesBytes: 2,
+          eventsBytes: 3,
+          legacyEventsBytes: 4,
+          messagesBytes: 5,
+          indexesBytes: 6,
+          freelistBytes: 7,
+        },
         fileBytes: 1024,
         walBytes: 0,
         reclaimableBytes: 0,
@@ -207,6 +225,11 @@ it("shows session overview and protects destructive actions behind confirmation"
     }),
   );
 
-  await screen.getByRole("button", { name: "压缩数据库并回收空间" }).click();
+  await screen.getByRole("button", { name: "一键在线清理" }).click();
   await vi.waitFor(() => expect(mocks.compactSessionDatabase).toHaveBeenCalledWith(environmentId));
+  await expect.element(screen.getByText("legacy_events")).toBeVisible();
+  await expect.element(screen.getByText("外置盘未挂载")).toBeVisible();
+  mocks.requestSessionReclaim.mockResolvedValue({ ok: true, data: { ok: true, scheduled: true } });
+  await screen.getByRole("button", { name: "预约下次重启时缩容一次" }).click();
+  await vi.waitFor(() => expect(mocks.requestSessionReclaim).toHaveBeenCalledWith(environmentId));
 });

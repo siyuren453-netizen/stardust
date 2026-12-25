@@ -24,6 +24,7 @@ import {
   getFileTransferManagerSnapshot,
   getFileTransferManagerSnapshotForHost,
   resolveFileTransferHostKey,
+  resumeInterruptedUploadsForHost,
   retryFailedFileTransfer,
   startDropboxDownload,
   startDropboxUploadBatch,
@@ -471,7 +472,7 @@ describe("fileTransferManager", () => {
     expect(retry).toMatchObject({
       direction: "upload",
       fileName: "retry.pdf",
-      reason: "上传中断，请重试。",
+      reason: "Upload interrupted. Try again.",
     });
 
     dismissFailedFileTransfer(hostKey, ignore!.id);
@@ -934,5 +935,115 @@ describe("fileTransferManager", () => {
       "file:///sandbox/Caches/DocumentPicker/ok.zip",
       "file:///sandbox/Caches/DocumentPicker/fail.zip",
     ]);
+  });
+
+  it("queues rapid transfer taps serially on the same host and deduplicates repeated downloads", async () => {
+    const hostKey = resolveFileTransferHostKey(null, CONNECTION)!;
+    const firstDeferred = createDeferred<MobileFileTransferDownloadTransportOutput>();
+    const secondDeferred = createDeferred<MobileFileTransferDownloadTransportOutput>();
+    const startedOrder: string[] = [];
+
+    const first = startDropboxDownload({
+      connection: CONNECTION,
+      item: makeDropboxFileItem({ id: "q-1", name: "first.pdf" }),
+      queueWhenBusy: true,
+      transport: async () => {
+        startedOrder.push("q-1");
+        return await firstDeferred.promise;
+      },
+    });
+    const duplicate = startDropboxDownload({
+      connection: CONNECTION,
+      item: makeDropboxFileItem({ id: "q-1", name: "first.pdf" }),
+      queueWhenBusy: true,
+      transport: async () => {
+        startedOrder.push("q-1-dup");
+        return { localUri: "file:///dup" };
+      },
+    });
+    const second = startDropboxDownload({
+      connection: CONNECTION,
+      item: makeDropboxFileItem({ id: "q-2", name: "second.pdf" }),
+      queueWhenBusy: true,
+      transport: async () => {
+        startedOrder.push("q-2");
+        return await secondDeferred.promise;
+      },
+    });
+
+    expect(first).not.toBeNull();
+    expect(duplicate).toBeNull();
+    expect(second).not.toBeNull();
+    expect(getFileTransferManagerSnapshotForHost(hostKey).queuedCount).toBe(1);
+    expect(getFileTransferLifecycleSnapshotForHost(hostKey).queuedCount).toBe(1);
+
+    await vi.waitFor(() => expect(startedOrder).toEqual(["q-1"]));
+    firstDeferred.resolve({ localUri: "file:///cache/first.pdf" });
+    const firstOutcome = await first!.promise;
+    expect(firstOutcome.status).toBe("completed");
+
+    await vi.waitFor(() => expect(startedOrder).toEqual(["q-1", "q-2"]));
+    expect(getFileTransferManagerSnapshotForHost(hostKey).queuedCount).toBe(0);
+    secondDeferred.resolve({ localUri: "file:///cache/second.pdf" });
+    const secondOutcome = await second!.promise;
+    expect(secondOutcome.status).toBe("completed");
+    expect(getFileTransferManagerSnapshotForHost(hostKey).activeTask).toBeNull();
+  });
+
+  it("resumes interrupted chunked uploads automatically when returning to foreground", async () => {
+    const hostKey = resolveFileTransferHostKey(null, CONNECTION)!;
+    let attempt = 0;
+    const initial = startDropboxUploadBatch({
+      connection: CONNECTION,
+      entries: [
+        {
+          uri: "file:///cache/big-recording.mov",
+          name: "big-recording.mov",
+          mimeType: "video/quicktime",
+          sizeBytes: 12 * 1024 * 1024,
+        },
+      ],
+      maxFileBytes: 500 * 1024 * 1024,
+      sourceClient: "ios",
+      transport: async () => {
+        attempt += 1;
+        if (attempt === 1) {
+          const error = new Error("Connection lost in background");
+          error.name = "AbortError";
+          throw error;
+        }
+        return {
+          status: 201,
+          body: JSON.stringify({
+            ok: true,
+            version: 9,
+            item: {
+              id: "mov-9",
+              kind: "file",
+              name: "big-recording.mov",
+              mimeType: "video/quicktime",
+              sizeBytes: 12 * 1024 * 1024,
+              isImage: false,
+              sourceClient: "ios",
+              sourceLabel: "iOS",
+              createdAt: "2026-12-20T00:00:00.000Z",
+              expiresAt: "2026-12-27T00:00:00.000Z",
+            },
+          }),
+        };
+      },
+    });
+
+    const firstOutcome = await initial!.promise;
+    expect(firstOutcome.status).toBe("failed");
+    expect(getFileTransferLifecycleSnapshotForHost(hostKey).failedTransfers).toHaveLength(1);
+
+    const resumedCount = resumeInterruptedUploadsForHost(hostKey, CONNECTION);
+    expect(resumedCount).toBe(1);
+    await vi.waitFor(() => {
+      expect(getFileTransferManagerSnapshotForHost(hostKey).activeTask).toBeNull();
+      expect(getFileTransferLifecycleSnapshotForHost(hostKey).failedTransfers).toEqual([]);
+    });
+    expect(attempt).toBe(2);
   });
 });

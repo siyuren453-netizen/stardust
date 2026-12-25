@@ -414,3 +414,83 @@ export function maskEmailAddress(email: string): string {
 export function formatMailReference(detail: MailDetail): string {
   return `[${detail.accountEmail}] ${detail.folderLabel} | ${detail.fromName} <${detail.fromEmail}> | ${detail.subject} | ${detail.date} | UID ${detail.uid}`;
 }
+
+export interface MailAttachmentDownloadInput {
+  readonly accountId: string;
+  readonly uid: string;
+  readonly folder: string;
+  readonly index: number;
+  readonly filename: string;
+  readonly contentType?: string;
+  readonly download?: boolean;
+}
+
+export interface DownloadedMailAttachment {
+  readonly localUri: string;
+  readonly filename: string;
+  readonly contentType: string;
+  readonly size: number;
+}
+
+export function buildMailButlerAttachmentPath(
+  input: Pick<MailAttachmentDownloadInput, "accountId" | "uid" | "folder" | "index" | "download">,
+): string {
+  const params = new URLSearchParams({
+    accountId: input.accountId,
+    uid: String(input.uid),
+    folder: input.folder,
+    index: String(input.index),
+    download: input.download ? "1" : "0",
+  });
+  return `${MAIL_PATH}/attachment?${params.toString()}`;
+}
+
+function sanitizeMailAttachmentFilename(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/[/\\:*?"<>|\u0000-\u001f]+/gu, "_")
+    .replace(/^\.+/, "");
+  return cleaned.slice(0, 120) || "attachment";
+}
+
+export async function downloadMailButlerAttachment(
+  connection: MobileCustomApiConnection,
+  input: MailAttachmentDownloadInput,
+  signal?: AbortSignal,
+): Promise<DownloadedMailAttachment> {
+  const pathname = buildMailButlerAttachmentPath(input);
+  const response = await fetchCustomApi({
+    connection,
+    pathname,
+    method: "GET",
+    timeoutMs: 60_000,
+    signal,
+  });
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    throw new Error(errorMessage(response.status, payload));
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const contentType =
+    response.headers.get("content-type")?.split(";")[0]?.trim() ||
+    input.contentType ||
+    "application/octet-stream";
+  const safeName = sanitizeMailAttachmentFilename(input.filename);
+  const keyPrefix = `${input.accountId}_${input.folder}_${input.uid}_${input.index}`.replace(
+    /[^a-zA-Z0-9_-]+/gu,
+    "_",
+  );
+  const { Directory, File, Paths } = await import("expo-file-system");
+  const dir = new Directory(Paths.cache, "mail-attachments");
+  if (!dir.exists) {
+    dir.create({ idempotent: true, intermediates: true });
+  }
+  const file = new File(dir, `${keyPrefix}_${safeName}`);
+  file.write(bytes);
+  return {
+    localUri: file.uri,
+    filename: input.filename,
+    contentType,
+    size: bytes.byteLength,
+  };
+}

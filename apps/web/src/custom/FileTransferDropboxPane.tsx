@@ -1,3 +1,15 @@
+import { useState } from "react";
+import { useGT } from "gt-react";
+import { requestConfirmDialog } from "../confirmDialog";
+import { Checkbox } from "../components/ui/checkbox";
+import { Input } from "../components/ui/input";
+import {
+  Select,
+  SelectTrigger,
+  SelectPopup,
+  SelectItem,
+  SelectValue,
+} from "../components/ui/select";
 import { WorkspaceList } from "../components/shell/WorkspaceList";
 import { useUiText } from "../i18n/useUiText";
 import { cn } from "../lib/utils";
@@ -116,6 +128,49 @@ export function FileTransferDropboxPane({
   | "handleShowAllDropboxItems"
 >) {
   const text = useUiText();
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const [source, setSource] = useState("");
+  const [type, setType] = useState("");
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const sources = new Map(
+    items.map((item) => [
+      item.sourceClient,
+      formatFileTransferSourceLabel(item.sourceClient, item.sourceLabel, locale),
+    ]),
+  );
+  const needle = query.trim().toLowerCase();
+  const filtered = items.filter(
+    (item) =>
+      (!source || item.sourceClient === source) &&
+      (!type || type === (item.isImage ? "image" : item.kind)) &&
+      (!needle ||
+        [
+          item.name,
+          item.textContent ?? loadedTextById[item.id] ?? item.textPreview,
+          item.sourceLabel,
+        ].some((value) => value?.toLowerCase().includes(needle))),
+  );
+  const shown = filtered.slice(0, visibleDropboxItems.length);
+  const selection = filtered.filter((item) => selected.has(item.id));
+  async function runBatch(action: "delete" | "download") {
+    if (
+      action === "delete" &&
+      !(await requestConfirmDialog(
+        gt("Delete {count} selected transfers?", { count: selection.length }),
+        { variant: "destructive" },
+      ))
+    )
+      return;
+    setBusy(true);
+    for (const item of selection) {
+      if (action === "delete") await handleDeleteItem(item);
+      else await handleDownloadItem(item);
+    }
+    setBusy(false);
+    setSelected(new Set());
+  }
   const isTouch = useMediaQuery({ pointer: "coarse" });
   return (
     <section
@@ -257,19 +312,119 @@ export function FileTransferDropboxPane({
             </div>
           </div>
 
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            <div className="min-w-28 flex-1">
+              <Input
+                size="compact"
+                type="search"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setSelected(new Set());
+                }}
+                aria-label={gt("Search transfers")}
+                placeholder={gt("Search transfers")}
+              />
+            </div>
+            <Select
+              value={source}
+              onValueChange={(value) => {
+                setSource(value ?? "");
+                setSelected(new Set());
+              }}
+            >
+              <SelectTrigger size="xs" variant="ghost" aria-label={gt("Filter by source")}>
+                <SelectValue>
+                  {source
+                    ? sources.get(source as (typeof items)[number]["sourceClient"])
+                    : gt("All sources")}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="">{gt("All sources")}</SelectItem>
+                {Array.from(sources, ([value, label]) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <Select
+              value={type}
+              onValueChange={(value) => {
+                setType(value ?? "");
+                setSelected(new Set());
+              }}
+            >
+              <SelectTrigger size="xs" variant="ghost" aria-label={gt("Filter by type")}>
+                <SelectValue>
+                  {type === "file"
+                    ? gt("Files")
+                    : type === "image"
+                      ? gt("Images")
+                      : type === "text"
+                        ? text("Text snippets")
+                        : gt("All types")}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="">{gt("All types")}</SelectItem>
+                <SelectItem value="file">{gt("Files")}</SelectItem>
+                <SelectItem value="image">{gt("Images")}</SelectItem>
+                <SelectItem value="text">{text("Text snippets")}</SelectItem>
+              </SelectPopup>
+            </Select>
+          </div>
+          {filtered.length > 0 ? (
+            <div className="mb-2 flex h-7 items-center gap-2 px-3.5 text-xs">
+              <Checkbox
+                aria-label={gt("Select all matching transfers")}
+                disabled={busy}
+                checked={selection.length === filtered.length}
+                onCheckedChange={(checked) =>
+                  setSelected(new Set(checked ? filtered.map((item) => item.id) : []))
+                }
+              />
+              {selection.length > 0 ? (
+                <>
+                  <span className="tabular-nums">{selection.length}</span>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void runBatch("download")}
+                  >
+                    {gt("Download selected")}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost-destructive"
+                    disabled={busy}
+                    onClick={() => void runBatch("delete")}
+                  >
+                    {gt("Delete selected")}
+                  </Button>
+                </>
+              ) : (
+                <span>{gt("Select all matching transfers")}</span>
+              )}
+            </div>
+          ) : null}
           {loading ? (
             <div className="flex flex-col items-center justify-center gap-2 py-12 text-muted-foreground">
               <Spinner size="md" tone="muted" />
               <p className="text-xs">{t("Loading items")}</p>
             </div>
-          ) : items.length === 0 ? (
+          ) : filtered.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-1.5 py-12 text-center">
-              <p className="text-sm font-medium text-foreground">{t("Empty title")}</p>
+              <p className="text-sm font-medium text-foreground">
+                {items.length ? gt("No matching transfers") : t("Empty title")}
+              </p>
             </div>
           ) : (
             <div>
               {(["file", "text"] as const).map((kind) => {
-                const group = visibleDropboxItems.filter((item) =>
+                const group = shown.filter((item) =>
                   kind === "text" ? item.kind === "text" : item.kind !== "text",
                 );
                 if (group.length === 0) return null;
@@ -278,7 +433,7 @@ export function FileTransferDropboxPane({
                     <WorkspaceList
                       title={kind === "text" ? text("Text snippets") : text("Installers and files")}
                       count={
-                        items.filter((item) =>
+                        filtered.filter((item) =>
                           kind === "text" ? item.kind === "text" : item.kind !== "text",
                         ).length
                       }
@@ -324,6 +479,17 @@ export function FileTransferDropboxPane({
                             key={item.id}
                             className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5"
                           >
+                            <Checkbox
+                              aria-label={gt("Select {name}", { name: item.name })}
+                              disabled={busy || isBusy}
+                              checked={selected.has(item.id)}
+                              onCheckedChange={(checked) => {
+                                const next = new Set(selected);
+                                if (checked) next.add(item.id);
+                                else next.delete(item.id);
+                                setSelected(next);
+                              }}
+                            />
                             {item.isImage ? (
                               <FileTransferImageThumb
                                 item={item}
@@ -468,8 +634,8 @@ export function FileTransferDropboxPane({
 
               <IncrementalLoadFooter
                 locale={locale}
-                shownCount={visibleDropboxItems.length}
-                totalCount={items.length}
+                shownCount={shown.length}
+                totalCount={filtered.length}
                 stepSize={DROPBOX_ITEMS_LOAD_STEP}
                 enabled={dropboxPaneVisible}
                 scrollRootRef={dropboxScrollRef}

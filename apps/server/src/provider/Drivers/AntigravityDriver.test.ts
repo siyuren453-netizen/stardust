@@ -25,6 +25,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -1056,6 +1057,205 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           ["gemini-5h", 20],
           ["gemini-weekly", 40],
         ]);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "prefers STARDUST_HEAVY_DATA_DIR/antigravity-tmp when writable and falls back otherwise",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseEnv = yield* HostProcess.Environment;
+        const heavyDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-heavy-data-" });
+        const missingDir = path.join(heavyDir, "does-not-exist");
+        const regularFile = path.join(heavyDir, "not-a-directory");
+        yield* fs.writeFileString(regularFile, "file");
+
+        const writableHarness = yield* makeHarness().pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...baseEnv,
+            STARDUST_HEAVY_DATA_DIR: heavyDir,
+          }),
+        );
+        yield* writableHarness.refresh();
+        const writableTemp = writableHarness.launches.find(
+          (launch) => launch.tempDirectory !== undefined,
+        )?.tempDirectory;
+        expect(writableTemp).toBeDefined();
+        expect(writableTemp!.startsWith(path.join(heavyDir, "antigravity-tmp") + path.sep)).toBe(
+          true,
+        );
+        yield* writableHarness.assertClosed;
+
+        for (const invalidPath of [missingDir, regularFile]) {
+          const fallbackHarness = yield* makeHarness().pipe(
+            Effect.provideService(HostProcess.Environment, {
+              ...baseEnv,
+              STARDUST_HEAVY_DATA_DIR: invalidPath,
+            }),
+          );
+          yield* fallbackHarness.refresh();
+          const fallbackTemp = fallbackHarness.launches.find(
+            (launch) => launch.tempDirectory !== undefined,
+          )?.tempDirectory;
+          expect(fallbackTemp).toBeDefined();
+          expect(fallbackTemp!.startsWith(fallbackHarness.directories.runtimeTemp + path.sep)).toBe(
+            true,
+          );
+          yield* fallbackHarness.assertClosed;
+        }
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "caches macOS agy usage --json probes for 5 minutes across refreshUsage and clears on sign-out",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        const nodePath = yield* HostProcess.ExecutablePath;
+        const instanceId = ProviderInstanceId.make("antigravity-macos-cli-usage-cache");
+        const directories = yield* resolveAntigravityInstanceDirectories(
+          config.stateDir,
+          instanceId,
+        );
+        const acpCacheDir = path.join(directories.profile, "antigravity-acp", "cache");
+        yield* fs.makeDirectory(acpCacheDir, { recursive: true });
+        const authStatePath = path.join(acpCacheDir, "acp-auth-state.json");
+        yield* fs.writeFileString(authStatePath, JSON.stringify({ methodId: "oauth-personal" }));
+
+        const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-mac-usage-cache-" });
+        const callsPath = path.join(binDir, "calls.txt");
+        const scriptPath = path.join(binDir, "agy-usage.mjs");
+        const wrapperPath = path.join(binDir, "agy");
+        yield* fs.writeFileString(
+          scriptPath,
+          [
+            'import * as fs from "node:fs";',
+            'import * as readline from "node:readline";',
+            `const callsPath = ${JSON.stringify(callsPath)};`,
+            'if (process.argv[2] === "acp") {',
+            "  const rl = readline.createInterface({ input: process.stdin });",
+            '  rl.on("line", (line) => {',
+            "    if (!line.trim()) return;",
+            "    const msg = JSON.parse(line);",
+            '    if (msg.method === "initialize") {',
+            '      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "agy", version: "1.5.12" }, agentCapabilities: { auth: { logout: {} } }, authMethods: [{ id: "oauth-personal", name: "Google" }] } }) + "\\n");',
+            '    } else if (msg.method === "session/new") {',
+            '      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-cache-1", configOptions: [] } }) + "\\n");',
+            '    } else if (msg.method === "logout") {',
+            '      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");',
+            "    } else if (msg.id !== undefined) {",
+            '      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");',
+            "    }",
+            "  });",
+            "} else {",
+            '  fs.appendFileSync(callsPath, "1\\n");',
+            '  const count = fs.readFileSync(callsPath, "utf8").trim().split(/\\r?\\n/u).length;',
+            "  const remaining = count === 1 ? 0.8 : count === 2 ? 0.5 : 0.25;",
+            "  process.stdout.write(JSON.stringify({",
+            '    status: "SUCCESS",',
+            "    command: {",
+            '      name: "usage",',
+            "      data: {",
+            "        groups: [{",
+            '          name: "Gemini Models",',
+            "          buckets: [",
+            '            { id: "gemini-5h", window: "5h", remaining_fraction: remaining, reset_time: "2099-01-01T05:00:00Z", description: "active" },',
+            "          ],",
+            "        }],",
+            "      },",
+            "    },",
+            "  }));",
+            "}",
+            "",
+          ].join("\n"),
+        );
+        yield* fs.writeFileString(
+          wrapperPath,
+          `#!/bin/sh\nexec ${shellQuote(nodePath)} ${shellQuote(scriptPath)} "$@"\n`,
+        );
+        yield* fs.chmod(wrapperPath, 0o755);
+
+        const countCalls = () =>
+          fs
+            .exists(callsPath)
+            .pipe(
+              Effect.flatMap((exists) =>
+                exists
+                  ? fs
+                      .readFileString(callsPath)
+                      .pipe(
+                        Effect.map(
+                          (content) => content.trim().split(/\r?\n/u).filter(Boolean).length,
+                        ),
+                      )
+                  : Effect.succeed(0),
+              ),
+            );
+
+        const executable = {
+          executablePath: wrapperPath,
+          source: "managed" as const,
+          version: "1.5.12",
+          managedVersionDirectory: binDir,
+        };
+        const instance = yield* AntigravityDriver.create({
+          instanceId,
+          displayName: "macOS CLI usage cache",
+          enabled: true,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provide(
+            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+              managedDirectory: config.stateDir,
+              compatibility: () => Effect.undefined,
+              resolve: () => Effect.succeed(executable),
+              acquire: () => Effect.succeed(executable),
+            }),
+          ),
+        );
+
+        const first = yield* instance.snapshot.refresh;
+        expect(Math.round(first.usageLimits?.windows[0]?.usedPercent ?? -1)).toBe(20);
+        expect(yield* countCalls()).toBe(1);
+
+        // Within 5 minutes, refreshUsage reuses the driver-level macOS CLI cache even though
+        // ManagedServerProvider clears the inner usage probe cache.
+        yield* TestClock.adjust("299 seconds");
+        if (instance.snapshot.refreshUsage === undefined) {
+          throw new Error("Expected AntigravityDriver snapshot.refreshUsage");
+        }
+        yield* instance.snapshot.refreshUsage;
+        const cached = yield* instance.snapshot.getSnapshot;
+        expect(Math.round(cached.usageLimits?.windows[0]?.usedPercent ?? -1)).toBe(20);
+        expect(yield* countCalls()).toBe(1);
+
+        // Once 5 minutes have elapsed, the next refreshUsage respawns `agy usage --json`.
+        yield* TestClock.adjust("2 seconds");
+        yield* instance.snapshot.refreshUsage;
+        const refreshed = yield* instance.snapshot.getSnapshot;
+        expect(Math.round(refreshed.usageLimits?.windows[0]?.usedPercent ?? -1)).toBe(50);
+        expect(yield* countCalls()).toBe(2);
+
+        // Signing out invalidates the cache so re-authenticating and refreshing probes immediately
+        // even though 0 seconds have elapsed since the previous cached probe.
+        if (instance.auth === undefined || instance.refreshModels === undefined) {
+          throw new Error("Expected AntigravityDriver auth controller and refreshModels");
+        }
+        yield* instance.auth.logout(Effect.void);
+        expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        yield* fs.makeDirectory(acpCacheDir, { recursive: true });
+        yield* fs.writeFileString(authStatePath, JSON.stringify({ methodId: "oauth-personal" }));
+        yield* instance.refreshModels();
+        yield* instance.snapshot.refreshUsage;
+        const afterSignOut = yield* instance.snapshot.getSnapshot;
+        expect(Math.round(afterSignOut.usageLimits?.windows[0]?.usedPercent ?? -1)).toBe(75);
+        expect(yield* countCalls()).toBe(3);
       }),
   );
 });

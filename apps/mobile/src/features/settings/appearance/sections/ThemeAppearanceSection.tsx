@@ -6,7 +6,6 @@ import { themeDisplayLabel } from "@t3tools/shared/themePalettes";
 
 import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
-import { GlimmerPixelFox } from "../../../../components/ui/GlimmerPixelFox";
 import { ThemedSwitch } from "../../../../components/ui/ThemedSwitch";
 import { getGlimmerDepthTokens } from "../../../../lib/glimmerDepthSurface";
 import { SettingsSection } from "../../components/SettingsSection";
@@ -70,8 +69,6 @@ export function ThemeAppearanceSection() {
     themeVariables,
     keepScreenAwake,
     setKeepScreenAwake,
-    statusFoxEnabled,
-    setStatusFoxEnabled,
     reduceMotionMode,
     setReduceMotionMode,
   } = useAppearancePreferences();
@@ -168,18 +165,6 @@ export function ThemeAppearanceSection() {
             onValueChange={(next) => {
               void Haptics.selectionAsync();
               setKeepScreenAwake(next);
-            }}
-          />
-        </View>
-        <View className="min-h-12 flex-row items-center gap-3 px-4 py-2">
-          <Text className="min-w-0 flex-1 text-base">{gt("Status fox")}</Text>
-          <GlimmerPixelFox pose="idle" scale={2} />
-          <ThemedSwitch
-            accessibilityLabel={gt("Status fox")}
-            value={statusFoxEnabled}
-            onValueChange={(next) => {
-              void Haptics.selectionAsync();
-              setStatusFoxEnabled(next);
             }}
           />
         </View>

@@ -7,6 +7,7 @@
  */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as DateTime from "effect/DateTime";
 import {
   STARDUST_BUILD_INFO_FILE,
   StardustUpdateError,
@@ -105,6 +106,69 @@ async function readBundleCommunityVersion(
   }
 }
 
+const LOCAL_CODE_SIGNING_IDENTITY = "Glimmer Local Code Signer";
+
+/**
+ * macOS ties privacy grants (TCC) to the signing identity, so an app signed with the local
+ * certificate keeps its permissions only if each update is signed with that certificate too.
+ */
+async function usesLocalSigningIdentity(
+  execFile: StardustMacUpdaterDeps["execFile"],
+  appPath: string,
+): Promise<boolean> {
+  const signedLocally = await execFile("/usr/bin/codesign", [
+    "--verify",
+    `-R=certificate leaf[subject.CN] = "${LOCAL_CODE_SIGNING_IDENTITY}"`,
+    appPath,
+  ]).then(
+    () => true,
+    () => false,
+  );
+  if (!signedLocally) return false;
+  const identities = await execFile("/usr/bin/security", [
+    "find-identity",
+    "-v",
+    "-p",
+    "codesigning",
+  ]).catch(() => "");
+  return identities.includes(`"${LOCAL_CODE_SIGNING_IDENTITY}"`);
+}
+
+async function appendUpdateLog(logPath: string, text: string): Promise<void> {
+  await NodeFS.promises.mkdir(NodePath.dirname(logPath), { recursive: true }).catch(() => {});
+  await NodeFS.promises
+    .appendFile(logPath, `${DateTime.formatIso(DateTime.nowUnsafe())} ${text}\n`)
+    .catch(() => {});
+}
+
+async function resignWithLocalIdentity(options: {
+  readonly appPath: string;
+  readonly logPath: string;
+  readonly execFile: StardustMacUpdaterDeps["execFile"];
+}): Promise<void> {
+  const { execFile, appPath } = options;
+  try {
+    await execFile("/usr/bin/codesign", [
+      "--force",
+      "--deep",
+      "--sign",
+      LOCAL_CODE_SIGNING_IDENTITY,
+      appPath,
+    ]);
+    return;
+  } catch (cause) {
+    await appendUpdateLog(
+      options.logPath,
+      `re-signing ${appPath} with ${LOCAL_CODE_SIGNING_IDENTITY} failed: ${describe(cause)}`,
+    );
+  }
+  try {
+    await execFile("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath]);
+  } catch (cause) {
+    throw new StardustUpdateError("signature-invalid", describe(cause));
+  }
+}
+
 /**
  * Extracts and checks a verified zip: one .app, the running app's bundle id, the release's
  * version, a valid code signature, and no quarantine flag. Returns the extracted bundle.
@@ -114,6 +178,8 @@ async function prepareStardustUpdate(options: {
   readonly extractDir: string;
   readonly expectedBundleId: string;
   readonly expectedVersion: string;
+  readonly resignLocally: boolean;
+  readonly logPath: string;
   readonly execFile: StardustMacUpdaterDeps["execFile"];
 }): Promise<string> {
   const { execFile } = options;
@@ -170,6 +236,9 @@ async function prepareStardustUpdate(options: {
   if (stillQuarantined) {
     throw new StardustUpdateError("extract-failed", "could not clear com.apple.quarantine");
   }
+  if (options.resignLocally) {
+    await resignWithLocalIdentity({ appPath, logPath: options.logPath, execFile });
+  }
   return appPath;
 }
 
@@ -182,12 +251,15 @@ export function makeStardustMacUpdater(deps: StardustMacUpdaterDeps) {
     beforeDownload: async (release) => {
       assertReplaceableAppLocation(deps.currentAppPath);
       const expectedBundleId = await readBundleIdentifier(deps.execFile, deps.currentAppPath);
+      const resignLocally = await usesLocalSigningIdentity(deps.execFile, deps.currentAppPath);
       return (zipPath, versionDir) =>
         prepareStardustUpdate({
           zipPath,
           extractDir: NodePath.join(versionDir, "app"),
           expectedBundleId,
           expectedVersion: release.version,
+          resignLocally,
+          logPath: paths.logPath,
           execFile: deps.execFile,
         });
     },

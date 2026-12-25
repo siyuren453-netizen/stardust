@@ -167,7 +167,6 @@ export interface Preferences {
   readonly codeWordBreak?: boolean;
   readonly mathRenderingEnabled?: boolean;
   readonly keepScreenAwake?: boolean;
-  readonly statusFoxEnabled?: boolean;
   readonly reduceMotionMode?: "system" | "on" | "off";
   /** Unset means on: crash reports are sent unless the user turns them off. */
   readonly crashReportsEnabled?: boolean;
@@ -285,7 +284,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     codeWordBreak?: boolean;
     mathRenderingEnabled?: boolean;
     keepScreenAwake?: boolean;
-    statusFoxEnabled?: boolean;
     reduceMotionMode?: "system" | "on" | "off";
     crashReportsEnabled?: boolean;
     connectionTracesEnabled?: boolean;
@@ -393,9 +391,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.mathRenderingEnabled = parsed.mathRenderingEnabled;
   if (typeof parsed.keepScreenAwake === "boolean") {
     preferences.keepScreenAwake = parsed.keepScreenAwake;
-  }
-  if (typeof parsed.statusFoxEnabled === "boolean") {
-    preferences.statusFoxEnabled = parsed.statusFoxEnabled;
   }
   if (
     parsed.reduceMotionMode === "system" ||

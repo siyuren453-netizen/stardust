@@ -313,6 +313,7 @@ type QueueWaitOutcome =
   | { readonly status: "cancelled" };
 
 interface ActiveSlotRecord {
+  readonly provider: string;
   readonly queueId: string;
   readonly threadId: ThreadId;
   readonly runId: RunId;
@@ -330,6 +331,7 @@ interface ActiveSlotRecord {
 }
 
 interface QueuedEntryRecord {
+  readonly provider: string;
   readonly queueId: string;
   readonly threadId: ThreadId;
   readonly runId: RunId;
@@ -563,6 +565,7 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
       const next = queued.shift();
       if (next === undefined) break;
       const slot: ActiveSlotRecord = {
+        provider: next.provider,
         queueId: next.queueId,
         threadId: next.threadId,
         runId: next.runId,
@@ -595,15 +598,23 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
     return promoted;
   });
 
+  const available = (provider: string) =>
+    activeById.size < maxConcurrent &&
+    [...activeById.values()].filter((slot) => slot.provider === provider).length <
+      Math.max(1, maxConcurrent - 1);
+
   const promoteFromQueue = Effect.fnUntraced(function* (nowMs: number) {
     if (!enabled) {
       return yield* releaseAllQueued(nowMs);
     }
     let promoted = false;
     while (activeById.size < maxConcurrent && queued.length > 0) {
-      const next = queued.shift();
+      const index = queued.findIndex((entry) => available(entry.provider));
+      if (index < 0) break;
+      const [next] = queued.splice(index, 1);
       if (next === undefined) break;
       const slot: ActiveSlotRecord = {
+        provider: next.provider,
         queueId: next.queueId,
         threadId: next.threadId,
         runId: next.runId,
@@ -785,6 +796,7 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
       return { status: "bypassed", ticketId: null, classification };
     }
     const reason = classification.reason;
+    const provider = input.modelSelection.instanceId ?? input.modelSelection.provider ?? "default";
 
     const existing = findExistingActiveByRun(input.runId);
     if (existing !== undefined) {
@@ -799,6 +811,7 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
     if (hasActiveAncestor(input.threadId, input.ancestorThreadIds)) {
       const ticketId = nextQueueId();
       const slot: ActiveSlotRecord = {
+        provider,
         queueId: ticketId,
         threadId: input.threadId,
         runId: input.runId,
@@ -822,6 +835,7 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
     if (!enabled) {
       const ticketId = nextQueueId();
       const slot: ActiveSlotRecord = {
+        provider,
         queueId: ticketId,
         threadId: input.threadId,
         runId: input.runId,
@@ -843,9 +857,10 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
       return { status: "acquired", ticketId, bypassed: true, classification };
     }
 
-    if (activeById.size < maxConcurrent && queued.length === 0) {
+    if (available(provider) && !queued.some((entry) => available(entry.provider))) {
       const ticketId = nextQueueId();
       const slot: ActiveSlotRecord = {
+        provider,
         queueId: ticketId,
         threadId: input.threadId,
         runId: input.runId,
@@ -869,6 +884,7 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
 
     const deferred = yield* Deferred.make<QueueWaitOutcome>();
     const entry: QueuedEntryRecord = {
+      provider,
       queueId: nextQueueId(),
       threadId: input.threadId,
       runId: input.runId,
@@ -952,6 +968,7 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
     }
 
     const slot: ActiveSlotRecord = {
+      provider: entry.provider,
       queueId: entry.queueId,
       threadId: entry.threadId,
       runId: entry.runId,

@@ -1,4 +1,5 @@
 import { useUiText } from "~/i18n/useUiText";
+import { CommunityUpdateActiveWorkActions } from "../settings/CommunityUpdates";
 import { useMemoryProposalNotification } from "../settings/useMemoryProposalNotification";
 
 import {
@@ -330,7 +331,7 @@ const _SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     </SidebarMenuItem>
   );
   return (
-    <SidebarMenu className="hidden">
+    <SidebarMenu className="flex-row items-center">
       {!compactSidebar && issuesSupported ? (
         <SidebarUtilityItem
           icon={<IssueGlyph.issue />}
@@ -352,11 +353,17 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   const providerUpdatePill = useSidebarProviderUpdatePill();
   const updateControl = useSidebarUpdateControl();
   return (
-    <SidebarFooter className="has-[>ul:only-child:empty]:hidden">
+    <SidebarFooter className="empty:hidden has-[>ul:only-child:empty]:hidden">
       {!compactSidebar ? (
         <>
           <SidebarProviderUpdatePillView pill={providerUpdatePill} />
           <SidebarUpdateArchitectureWarning />
+        </>
+      ) : null}
+      {updateControl.hasActiveNotice ? (
+        <>
+          <SidebarUpdateCompactNotice control={updateControl} />
+          <CommunityUpdateActiveWorkActions compact />
         </>
       ) : null}
       {sidebarVisible ? (

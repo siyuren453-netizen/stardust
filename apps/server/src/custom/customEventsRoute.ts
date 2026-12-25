@@ -12,7 +12,9 @@ import * as Build from "./buildProgressService.ts";
 import * as Files from "./fileTransferService.ts";
 import * as Rooms from "./groupRoomsService.ts";
 import * as LoadQueue from "./heavyLoadQueueService.ts";
+import * as MailButler from "./mailButlerService.ts";
 import * as Peers from "./peerThreadDispatchService.ts";
+import * as PersonalSync from "./personalSyncService.ts";
 import * as Metrics from "./systemMetricsService.ts";
 
 const topics = [
@@ -23,6 +25,8 @@ const topics = [
   "group-rooms",
   "load-queue",
   "bots",
+  "mail-butler",
+  "personal-sync",
 ] as const;
 const decodeTopics = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Literals(topics)).check(
@@ -61,7 +65,7 @@ function frames<A, E, R>(topic: (typeof topics)[number], stream: Stream.Stream<A
 const handler = Effect.gen(function* () {
   yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
   const query = yield* HttpServerRequest.schemaSearchParams(
-    Schema.Struct({ topics: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(160))) }),
+    Schema.Struct({ topics: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))) }),
   );
   const selected = yield* decodeTopics(
     query.topics === undefined ? topics : [...new Set(query.topics.split(","))],
@@ -141,6 +145,26 @@ const handler = Effect.gen(function* () {
         const bots = yield* Bots.BotHomeService;
         const updates = yield* bots.subscribe;
         streams.push(frames(topic, Stream.concat(Stream.make({ ready: true }), updates)));
+        break;
+      }
+      case "mail-butler": {
+        const updates = yield* listen(MailButler.subscribeMailButlerChanges);
+        streams.push(frames(topic, Stream.concat(Stream.make({ ready: true }), updates)));
+        break;
+      }
+      case "personal-sync": {
+        const personalSync = yield* PersonalSync.PersonalSyncService;
+        const updates = yield* listen(personalSync.subscribe);
+        const snapshot = yield* personalSync.getState;
+        streams.push(
+          frames(
+            topic,
+            Stream.concat(
+              Stream.make({ version: snapshot.version, updatedAt: snapshot.updatedAt }),
+              updates.pipe(Stream.filter((event) => event.version > snapshot.version)),
+            ),
+          ),
+        );
         break;
       }
     }

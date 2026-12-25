@@ -1,4 +1,6 @@
 import { subscribeCustomEvents } from "./customEventsClient";
+import { msg } from "gt-react-native";
+import { m } from "../i18n/messages";
 import {
   requestFileTransferList,
   readFileTransferResponse,
@@ -630,6 +632,87 @@ export async function downloadMobileFileTransferItem(input: {
             : firstError instanceof Error
               ? firstError.message
               : "文件下载失败，请检查网络连接。",
+    };
+  }
+}
+
+export async function fetchMobileFileTransferPreviewCacheFile(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly item: Pick<FileTransferItem, "id" | "name"> &
+    Partial<Pick<FileTransferItem, "mimeType">>;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<
+  | {
+      readonly ok: true;
+      readonly localUri: string;
+      readonly mimeType: string;
+      readonly fileName: string;
+    }
+  | { readonly ok: false; readonly aborted?: boolean; readonly error: string }
+> {
+  if (!input.connection) {
+    return { ok: false, error: m(msg("Not connected to any computer.")) };
+  }
+  const safeName = sanitizeFileTransferLocalName(input.item.name, `preview-${input.item.id}`);
+  const resolvedMimeType =
+    input.item.mimeType && input.item.mimeType.trim().length > 0
+      ? input.item.mimeType.trim()
+      : inferDownloadedFileMimeType(safeName);
+  try {
+    const { Directory, File, Paths } = await import("expo-file-system");
+    const dir = new Directory(Paths.cache, "transfer-preview");
+    if (!dir.exists) {
+      dir.create({ idempotent: true, intermediates: true });
+    }
+    const cacheFileName = `${input.item.id.replace(/[^a-zA-Z0-9_-]+/gu, "_")}_${safeName}`;
+    const file = new File(dir, cacheFileName);
+    if (file.exists && (file.size ?? 0) > 0) {
+      return {
+        ok: true,
+        localUri: file.uri,
+        mimeType: resolvedMimeType,
+        fileName: input.item.name,
+      };
+    }
+    const pathname = buildFileTransferDownloadPath(input.item.id);
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname,
+      method: "GET",
+      timeoutMs: 60_000,
+      signal: input.signal,
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        error:
+          response.status === 404
+            ? m(msg("This file no longer exists or has expired."))
+            : response.status === 401 || response.status === 403
+              ? m(msg("Authorization expired or denied. Check the computer connection."))
+              : m(msg("Could not load preview (HTTP {status}).", { status: response.status })),
+      };
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    file.write(bytes);
+    const contentType =
+      response.headers.get("content-type")?.split(";")[0]?.trim() || resolvedMimeType;
+    return {
+      ok: true,
+      localUri: file.uri,
+      mimeType: contentType,
+      fileName: input.item.name,
+    };
+  } catch (error) {
+    const aborted = Boolean(input.signal?.aborted) || isAbortLikeError(error);
+    return {
+      ok: false,
+      aborted,
+      error: aborted
+        ? m(msg("Preview cancelled."))
+        : error instanceof Error
+          ? error.message
+          : m(msg("Could not load preview. Check your network connection.")),
     };
   }
 }

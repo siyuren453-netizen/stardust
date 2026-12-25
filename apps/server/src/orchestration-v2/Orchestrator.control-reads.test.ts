@@ -2,6 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
   CommandId,
   MessageId,
   EventId,
@@ -20,17 +21,22 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  type ServerProvider,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -3546,4 +3552,470 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
     assert.equal(projection.thread.worktreePath, "/repo-worktrees/t3-send-before-bind");
     assert.lengthOf(projection.runs, 1);
   }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+);
+
+it.effect(
+  "long-session switch, fork, and stop read only targeted active records without unbounded walks",
+  () =>
+    Effect.gen(function* () {
+      const readLog: Array<{
+        readonly fields: ReadonlyArray<string>;
+        readonly filter: ProjectionStore.ProjectionRecordFilter | undefined;
+      }> = [];
+      const db = SqlitePersistence.layerMemory;
+      const otherInstance = ProviderInstanceId.make("codex-alt");
+      const harness = Layer.mergeAll(
+        db,
+        ProjectionStore.layer.pipe(Layer.provide(db)),
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "long-session-reads" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            adapter,
+            { ...adapter, instanceId: otherInstance },
+          ]),
+          {
+            databaseLayer: db,
+            runEffectWorker: false,
+            wrapProjectionStore: (store) => ({
+              ...store,
+              getThreadRecords: ((threadId, fields, filter) => {
+                readLog.push({ fields: [...fields], filter });
+                return store.getThreadRecords(threadId, fields, filter);
+              }) as ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"],
+            }),
+          },
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("thread:long-session");
+        const now = yield* DateTime.now;
+        const providerThreadId = ProviderThreadId.make("pt:long-session");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create:long-session"),
+          threadId,
+          projectId: ProjectId.make("project:long-session"),
+          title: "Long session",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* projections.apply({
+          id: EventId.make("long:pt"),
+          type: "provider-thread.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: providerThreadId,
+            driver: adapter.driver,
+            providerInstanceId: instanceId,
+            providerSessionId: null,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: {
+              driver: adapter.driver,
+              nativeId: "native:long",
+              strength: "strong",
+            },
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 10,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        for (let ordinal = 1; ordinal <= 10; ordinal += 1) {
+          const runId = RunId.make(`run:long:${ordinal}`);
+          const attemptId = RunAttemptId.make(`attempt:long:${ordinal}`);
+          const nodeId = NodeId.make(`node:long:${ordinal}`);
+          yield* projections.apply({
+            id: EventId.make(`long:run:${ordinal}`),
+            type: "run.created",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId,
+              ordinal,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId,
+              userMessageId: MessageId.make(`msg:long:${ordinal}`),
+              rootNodeId: nodeId,
+              activeAttemptId: attemptId,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: CheckpointId.make(`cp:long:${ordinal}`),
+              contextHandoffId: null,
+            },
+          });
+        }
+
+        // 1) provider.switch only queries active run statuses (preparing/starting/running/waiting).
+        readLog.length = 0;
+        yield* orchestrator.dispatch({
+          type: "provider.switch",
+          commandId: CommandId.make("switch:long"),
+          threadId,
+          modelSelection: { instanceId: otherInstance, model: modelSelection.model },
+        });
+        const switchRunRead = readLog.find((entry) => entry.fields.includes("runs"));
+        assert.deepEqual(switchRunRead?.filter?.runStatuses, [
+          "preparing",
+          "starting",
+          "running",
+          "waiting",
+        ]);
+
+        // 2) thread.fork by run reads only that runId and scoped providerThreads/attempts/turns.
+        readLog.length = 0;
+        const forkRunId = RunId.make("run:long:7");
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("fork:long:run"),
+          sourceThreadId: threadId,
+          targetThreadId: ThreadId.make("thread:long-fork-run"),
+          sourcePoint: { type: "run", runId: forkRunId },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        assert.ok(
+          readLog.some(
+            (entry) =>
+              entry.fields.includes("runs") && entry.filter?.runIds?.includes(forkRunId) === true,
+          ),
+        );
+        assert.ok(
+          readLog.some(
+            (entry) =>
+              entry.fields.includes("attempts") &&
+              entry.filter?.attemptIds?.includes(RunAttemptId.make("attempt:long:7")) === true &&
+              entry.filter?.providerThreadIds?.includes(providerThreadId) === true,
+          ),
+        );
+
+        // 3) thread.fork by latest_stable caps its initial run read with latestRunLimit: 5.
+        readLog.length = 0;
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("fork:long:latest"),
+          sourceThreadId: threadId,
+          targetThreadId: ThreadId.make("thread:long-fork-latest"),
+          sourcePoint: { type: "latest_stable" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        assert.ok(
+          readLog.some(
+            (entry) => entry.fields.includes("runs") && entry.filter?.latestRunLimit === 5,
+          ),
+        );
+
+        // 4) thread.stop omits settled subagents and filters pending runtime requests + target run messages.
+        const activeRunId = RunId.make("run:long:11");
+        yield* projections.apply({
+          id: EventId.make("long:run:11"),
+          type: "run.created",
+          threadId,
+          runId: activeRunId,
+          occurredAt: now,
+          payload: {
+            id: activeRunId,
+            threadId,
+            ordinal: 11,
+            providerInstanceId: otherInstance,
+            modelSelection: { instanceId: otherInstance, model: modelSelection.model },
+            providerThreadId,
+            userMessageId: MessageId.make("msg:long:11"),
+            rootNodeId: NodeId.make("node:long:11"),
+            activeAttemptId: RunAttemptId.make("attempt:long:11"),
+            status: "running",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        readLog.length = 0;
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("stop:long"),
+          threadId,
+        });
+        assert.ok(
+          readLog.some(
+            (entry) =>
+              entry.fields.includes("subagents") &&
+              entry.filter?.omitSettledSubagentRecords === true,
+          ),
+        );
+        assert.ok(
+          readLog.some(
+            (entry) =>
+              entry.fields.includes("runtimeRequests") &&
+              entry.filter?.runtimeRequestStatuses?.length === 1 &&
+              entry.filter?.runtimeRequestStatuses?.[0] === "pending",
+          ),
+        );
+      }).pipe(Effect.provide(harness));
+    }),
+);
+
+it.effect(
+  "early limit recovery skips exhausted and aiGuard egress-blocked peers and switches to a healthy fallback account",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-orch-aiguard-" });
+      const nowMs = Date.parse("2026-12-25T10:00:00.000Z");
+      const futureResetIso = "2026-12-25T14:00:00.000Z";
+      yield* TestClock.setTime(nowMs);
+
+      const guardDir = path.join(homeDir, ".orca", "claude-ip-guard");
+      yield* fs.makeDirectory(guardDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(guardDir, "egress-state.json"),
+        JSON.stringify({ updatedAt: nowMs - 1_000, listenPort: 12451, ready: false }),
+      );
+
+      const claudeA = ProviderInstanceId.make("claude-a");
+      const claudeExhausted = ProviderInstanceId.make("claude-exhausted");
+      const claudeEgress = ProviderInstanceId.make("claude-egress");
+      const claudeHealthy = ProviderInstanceId.make("claude-healthy");
+      const claudeDriver = ProviderDriverKind.make("claudeAgent");
+      const makeClaudeAdapter = (id: ProviderInstanceId) =>
+        ({
+          ...adapter,
+          instanceId: id,
+          driver: claudeDriver,
+        }) as ProviderAdapter.ProviderAdapterV2["Service"];
+      const makeClaudeProvider = (id: ProviderInstanceId, usedPercent: number): ServerProvider =>
+        ({
+          provider: claudeDriver,
+          driver: claudeDriver,
+          instanceId: id,
+          displayName: id,
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-12-25T10:00:00.000Z",
+          models: [
+            {
+              slug: "claude-opus-5-6",
+              name: "Claude Opus 5.6",
+              isCustom: false,
+              isDefault: true,
+              capabilities: null,
+            },
+          ],
+          slashCommands: [],
+          skills: [],
+          usageLimits: {
+            checkedAt: "2026-12-25T10:00:00.000Z",
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "5h",
+                usedPercent,
+                resetsAt: futureResetIso,
+              },
+            ],
+          },
+        }) as unknown as ServerProvider;
+
+      const db = SqlitePersistence.layerMemory;
+      const harness = Layer.mergeAll(
+        db,
+        ProjectionStore.layer.pipe(Layer.provide(db)),
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "early-limit-egress" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            makeClaudeAdapter(claudeA),
+            makeClaudeAdapter(claudeExhausted),
+            makeClaudeAdapter(claudeEgress),
+            makeClaudeAdapter(claudeHealthy),
+          ]),
+          {
+            databaseLayer: db,
+            runEffectWorker: false,
+            liveProviders: Effect.succeed([
+              makeClaudeProvider(claudeA, 100),
+              makeClaudeProvider(claudeExhausted, 100),
+              makeClaudeProvider(claudeEgress, 10),
+              makeClaudeProvider(claudeHealthy, 15),
+            ]),
+            settingsOverrides: {
+              providerFallbackEnabled: true,
+              providerFallbackChains: {
+                [claudeA]: [claudeExhausted, claudeEgress, claudeHealthy],
+              },
+              providerInstances: {
+                [claudeA]: {
+                  driver: claudeDriver,
+                  enabled: true,
+                  config: {},
+                  environment: [],
+                },
+                [claudeExhausted]: {
+                  driver: claudeDriver,
+                  enabled: true,
+                  config: {},
+                  environment: [],
+                },
+                [claudeEgress]: {
+                  driver: claudeDriver,
+                  enabled: true,
+                  config: {},
+                  environment: [
+                    { name: "HTTPS_PROXY", value: "http://127.0.0.1:12451", sensitive: false },
+                  ],
+                },
+                [claudeHealthy]: {
+                  driver: claudeDriver,
+                  enabled: true,
+                  config: {},
+                  environment: [],
+                },
+              },
+            },
+          },
+        ),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.HomeDirectory, homeDir)),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("thread:early-limit-switch");
+        const runId = RunId.make("run:early-limit-failed");
+        const rootNodeId = NodeId.make("node:early-limit-root");
+        const now = DateTime.makeUnsafe(nowMs);
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create:early-limit"),
+          threadId,
+          projectId: ProjectId.make("project:early-limit"),
+          title: "Early limit switch",
+          modelSelection: { instanceId: claudeA, model: "claude-opus-5-6" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* projections.apply({
+          id: EventId.make("early-limit:run"),
+          type: "run.created",
+          threadId,
+          runId,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId: claudeA,
+            modelSelection: { instanceId: claudeA, model: "claude-opus-5-6" },
+            providerThreadId: null,
+            userMessageId: MessageId.make("msg:early-limit:1"),
+            rootNodeId,
+            activeAttemptId: null,
+            status: "failed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("early-limit:error"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("item:early-limit:error"),
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            type: "error",
+            status: "failed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            failure: {
+              class: "usage_limit",
+              code: "usage_limit",
+              message: "Usage limit reached",
+              retryable: true,
+              resetAt: futureResetIso,
+            },
+          },
+        });
+        // Arm limit recovery with auto-snooze until futureResetIso.
+        yield* orchestrator.autoArmLimitRecovery({
+          commandId: CommandId.make("arm:early-limit"),
+          threadId,
+          limitRecovery: {
+            runId,
+            resetAt: futureResetIso,
+            autoResume: true,
+            snooze: true,
+          },
+        });
+        const armed = yield* projections.getThreadProjection(threadId);
+        assert.isNotNull(armed.thread.limitRecovery?.requestId);
+        assert.isNotNull(armed.thread.snoozedUntil);
+
+        // Dispatch early limit recovery BEFORE futureResetIso; Orchestrator switches directly to claude-healthy.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("resume:early-limit"),
+          messageId: MessageId.make("msg:early-limit:resume"),
+          threadId,
+          usageLimitContinuationOfRunId: runId,
+          usageLimitRecoveryRequestId: armed.thread.limitRecovery!.requestId,
+          text: "Continue where you left off.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+
+        const after = yield* projections.getThreadProjection(threadId);
+        assert.equal(after.runs.length, 2);
+        assert.equal(after.runs[1]?.providerInstanceId, claudeHealthy);
+        assert.equal(after.thread.providerInstanceId, claudeHealthy);
+        assert.isNull(after.thread.snoozedUntil ?? null);
+      }).pipe(Effect.provide(harness));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

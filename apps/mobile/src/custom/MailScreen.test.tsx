@@ -1,28 +1,62 @@
 import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { MOBILE_THEME_IDS, resolveMobileThemeIds } from "../lib/mobileTheme";
 import { getMobileThemeRuntimeVariables } from "../lib/mobileThemeVariables";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as NodeFS from "node:fs";
 import { expect, it, vi } from "vite-plus/test";
 import { containsClaude, mailSafeHtmlDocument } from "./MailDetailView";
+import {
+  classifyMailAttachmentPreviewKind,
+  classifyMailExternalLink,
+  clearMailButlerCache,
+  findMailButlerThreadId,
+  formatMailButlerDraft,
+  getCachedMailDetail,
+  getCachedMailMessages,
+  getCachedMailStatus,
+  groupMailMessagesByAccountAndFolder,
+  setCachedMailDetail,
+  setCachedMailMessages,
+  setCachedMailStatus,
+} from "./mailButlerHelpers";
 import { folderCount, mailCopy, messageKey, paletteFor } from "./MailScreen";
 
 const probe = vi.hoisted(() => ({ action: vi.fn(), copy: vi.fn(), thread: vi.fn() }));
-vi.mock("gt-react-native", () => ({ useLocale: () => "zh-CN" }));
+vi.mock("gt-react-native", () => ({
+  useLocale: () => "zh-CN",
+  useGT: () => (text: string) => text,
+}));
 vi.mock("../lib/backHandler", () => ({ useHardwareBack: vi.fn() }));
 vi.mock("./useMailButlerBadge", () => ({ publishMailButlerUnread: vi.fn() }));
 vi.mock("./mailButlerClient", () => ({
   getMailButlerStatus: vi.fn(),
   getMailButlerMessages: vi.fn(),
   getMailButlerDetail: vi.fn(),
+  downloadMailButlerAttachment: vi.fn(),
   syncMailButler: vi.fn(),
   applyMailButlerAction: probe.action,
   maskEmailAddress: (email: string) => `${email.slice(0, 2)}•••`,
   formatMailReference: (detail: { subject: string; uid: string }) =>
     `[${detail.subject}] UID ${detail.uid}`,
 }));
+vi.mock("./fileTransferScreenPlatform", () => ({
+  openOrShareTransferLocalFileAsync: vi.fn().mockResolvedValue(null),
+}));
+vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn(), confirm: vi.fn() }));
+vi.mock("../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
+vi.mock("../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+vi.mock("react-native-gesture-handler/ReanimatedSwipeable", () => ({
+  default: ({ children }: { children?: unknown }) => children ?? null,
+}));
 vi.mock("expo-clipboard", () => ({ setStringAsync: probe.copy }));
-vi.mock("expo-haptics", () => ({ impactAsync: vi.fn(), ImpactFeedbackStyle: { Light: "light" } }));
+vi.mock("expo-haptics", () => ({
+  impactAsync: vi.fn(),
+  selectionAsync: vi.fn(),
+  ImpactFeedbackStyle: { Light: "light", Medium: "medium" },
+}));
 vi.mock("react-native", () => ({
   BackHandler: { addEventListener: () => ({ remove: vi.fn() }) },
+  Linking: { openURL: vi.fn() },
   Platform: { OS: "ios" },
   Pressable: () => null,
   ScrollView: () => null,
@@ -171,4 +205,143 @@ it("只读打开邮件不调用 read，安全操作使用明确动作契约", ()
   const actions = ["read", "unread", "flag", "unflag", "archive", "move_to_inbox"] as const;
   expect(actions).not.toContain("delete" as never);
   expect(actions).not.toContain("reply" as never);
+});
+
+it("按需加载外链图片开关放行远程图片，外链分类阻止 Anthropic/Claude 高风险链接", () => {
+  const html = mailSafeHtmlDocument(
+    '<img src="https://cdn.example.com/banner.png">',
+    {
+      bg: "#fff",
+      surface: "#fff",
+      fill: "#eee",
+      "fill-2": "#ddd",
+      border: "#ddd",
+      "border-2": "#ccc",
+      text: "#111",
+      "text-muted": "#666",
+      "text-3": "#999",
+      accent: "#f0a",
+      "accent-text": "#925100",
+      "accent-bg": "#fee",
+      warning: "#a60",
+      "warning-text": "#a60",
+      danger: "#d00",
+      done: "#080",
+    },
+    false,
+    true,
+  );
+  expect(html).toContain("img-src https: http: data: cid:;");
+  expect(html).not.toContain("#mail-root img{display:none!important}");
+
+  expect(classifyMailExternalLink("https://claude.ai/magic-link?t=1")).toMatchObject({
+    kind: "claude-risk",
+    host: "claude.ai",
+  });
+  expect(classifyMailExternalLink("https://console.anthropic.com/login")).toMatchObject({
+    kind: "claude-risk",
+    host: "console.anthropic.com",
+  });
+  expect(
+    classifyMailExternalLink("https://track.example.com/verify?token=1", {
+      messageMentionsClaude: true,
+    }),
+  ).toMatchObject({ kind: "claude-risk", host: "track.example.com" });
+  expect(classifyMailExternalLink("https://github.com/org/repo")).toMatchObject({
+    kind: "external",
+    host: "github.com",
+  });
+  expect(classifyMailExternalLink("javascript:alert(1)")).toEqual({ kind: "blocked" });
+});
+
+it("移除硬编码 BUTLER_THREAD_ID，动态查找主机邮箱或常驻管家线程并生成上下文草稿", () => {
+  const detailSource = NodeFS.readFileSync(
+    new URL("./MailDetailView.tsx", import.meta.url),
+    "utf8",
+  );
+  expect(detailSource).not.toContain("91b7c4d5-eee3-4249-a45a-0110849bcdcb");
+  expect(detailSource).not.toContain("BUTLER_THREAD_ID");
+
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const baseShell = {
+    environmentId: envA,
+    deletedAt: null,
+    archivedAt: null,
+    delegatedFrom: null,
+    assistantConversationOf: undefined,
+    lineage: undefined,
+  };
+  const threads = [
+    {
+      ...baseShell,
+      id: ThreadId.make("t-general"),
+      title: "常驻管家",
+      updatedAt: "2026-12-20T01:00:00.000Z",
+      assistantProfile: { kind: "butler" as const, preset: "butler" as const, role: "微光管家" },
+    },
+    {
+      ...baseShell,
+      id: ThreadId.make("t-mail"),
+      title: "邮箱管家",
+      updatedAt: "2026-12-19T01:00:00.000Z",
+      assistantProfile: {
+        kind: "assistant" as const,
+        preset: "intelligence" as const,
+        role: "邮箱管家",
+      },
+    },
+  ];
+  expect(findMailButlerThreadId(threads, envA)).toBe("t-mail");
+  expect(findMailButlerThreadId([threads[0]!], envA)).toBe("t-general");
+  expect(findMailButlerThreadId(threads, envB)).toBeNull();
+
+  const draft = formatMailButlerDraft(baseDetail, baseDetail.textBody, { claudeRiskWarning: true });
+  expect(draft).toContain("Claude verification");
+  expect(draft).toContain("UID 42");
+  expect(draft).toContain("Anthropic / Claude");
+});
+
+it("正确分类附件预览类型、缓存 SWR 快照并按账号文件夹分组批量操作", () => {
+  expect(classifyMailAttachmentPreviewKind("receipt.pdf", "application/pdf")).toBe("pdf");
+  expect(classifyMailAttachmentPreviewKind("shot.PNG", "application/octet-stream")).toBe("image");
+  expect(classifyMailAttachmentPreviewKind("archive.zip", "application/zip")).toBe("other");
+
+  clearMailButlerCache();
+  const host = "http://mail-swr.test";
+  setCachedMailStatus(host, {
+    installed: true,
+    daemonRunning: true,
+    lastSyncAt: null,
+    accounts: [],
+    folders: [],
+    totalUnread: 2,
+  });
+  setCachedMailMessages(
+    host,
+    { folder: "inbox" },
+    {
+      items: [{ ...baseDetail, snippet: "hi", hasAttachments: false }],
+      total: 1,
+      hasMore: false,
+      lastSyncAt: null,
+    },
+  );
+  setCachedMailDetail(host, baseDetail);
+
+  expect(getCachedMailStatus(host)?.totalUnread).toBe(2);
+  expect(getCachedMailMessages(host, { folder: "inbox" })?.items).toHaveLength(1);
+  expect(getCachedMailDetail(host, baseDetail)?.subject).toBe("Claude verification");
+  clearMailButlerCache();
+
+  expect(
+    groupMailMessagesByAccountAndFolder([
+      { accountId: "a1", folder: "inbox", uid: "1" },
+      { accountId: "a1", folder: "inbox", uid: "2" },
+      { accountId: "a2", folder: "todo", uid: "9" },
+    ]),
+  ).toEqual([
+    { accountId: "a1", sourceFolder: "inbox", uids: ["1", "2"] },
+    { accountId: "a2", sourceFolder: "todo", uids: ["9"] },
+  ]);
 });

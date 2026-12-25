@@ -13,9 +13,11 @@ import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
 } from "@t3tools/shared/nodeRuntime";
+import * as Cache from "effect/Cache";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -108,6 +110,29 @@ function refreshFailureDetail(cause: unknown) {
     : REFRESH_FAILED;
 }
 
+const resolveAntigravityRuntimeTempDirectory = Effect.fn(
+  "AntigravityDriver.resolveRuntimeTempDirectory",
+)(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly path: Path.Path;
+  readonly fallbackRuntimeTemp: string;
+  readonly heavyDataDir: string | undefined;
+}) {
+  const configured = input.heavyDataDir?.trim();
+  if (!configured || !input.path.isAbsolute(configured)) {
+    return input.fallbackRuntimeTemp;
+  }
+  const usable = yield* Effect.gen(function* () {
+    const info = yield* input.fileSystem.stat(configured);
+    if (info.type !== "Directory") return false;
+    yield* input.fileSystem.access(configured, { writable: true });
+    return true;
+  }).pipe(Effect.orElseSucceed(() => false));
+  return usable
+    ? input.path.join(configured, "antigravity-tmp", input.path.basename(input.fallbackRuntimeTemp))
+    : input.fallbackRuntimeTemp;
+});
+
 export type AntigravityDriverEnv =
   | AntigravityInstallation.AntigravityInstallation
   | ProviderHost.ProviderHost
@@ -162,7 +187,10 @@ export const AntigravityDriver: ProviderDriver<
       gcpLocation: settings.gcpLocation,
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
-    const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
+    const processEnvironment = yield* mergeProviderInstanceEnvironment(
+      environment,
+      yield* HostProcess.Environment,
+    );
     const platform = yield* HostProcess.Platform;
     const userHome = resolveAntigravityUserHome(
       platform,
@@ -186,28 +214,51 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const profileDirectory = directories.profile;
+    const runtimeTempRoot = yield* resolveAntigravityRuntimeTempDirectory({
+      fileSystem,
+      path,
+      fallbackRuntimeTemp: directories.runtimeTemp,
+      heavyDataDir: processEnvironment.STARDUST_HEAVY_DATA_DIR,
+    });
+    // ManagedServerProvider clears usageLimitsProbe's cache on every refreshUsage call; keep a
+    // 5-minute macOS CLI probe cache here so `agy usage --json` (which unpacks ~1 GB) is not
+    // respawned on frequent refreshes, while still clearing on explicit sign-out / fresh sign-in.
+    const macCliUsageCache =
+      platform === "darwin"
+        ? yield* Cache.makeWith(
+            (_key: "cli-usage") =>
+              runAntigravityCliUsage({
+                spawner,
+                fileSystem,
+                resolveSpawn: installation.resolve(settings.binaryPath, processEnvironment).pipe(
+                  Effect.map((executable) => ({
+                    command: executable.executablePath,
+                    env: buildAntigravityUsageEnvironment({
+                      profileDirectory,
+                      baseEnv: processEnvironment,
+                      auth,
+                      runtimeTempDirectory: runtimeTempRoot,
+                    }),
+                  })),
+                ),
+                tempDirectory: runtimeTempRoot,
+              }),
+            {
+              capacity: 1,
+              timeToLive: (exit) =>
+                Exit.isSuccess(exit) && exit.value._tag === "ok"
+                  ? Duration.minutes(5)
+                  : Duration.zero,
+            },
+          )
+        : undefined;
+    const clearMacCliUsageCache =
+      macCliUsageCache === undefined ? Effect.void : Cache.invalidateAll(macCliUsageCache);
     const usageLimitsProbe = yield* makeAntigravityUsageProbe({
       profileDirectory,
       authMethod: auth.authMethod,
-      ...(platform === "darwin"
-        ? {
-            runCliUsage: runAntigravityCliUsage({
-              spawner,
-              fileSystem,
-              resolveSpawn: installation.resolve(settings.binaryPath, processEnvironment).pipe(
-                Effect.map((executable) => ({
-                  command: executable.executablePath,
-                  env: buildAntigravityUsageEnvironment({
-                    profileDirectory,
-                    baseEnv: processEnvironment,
-                    auth,
-                    runtimeTempDirectory: path.join(profileDirectory, "antigravity-acp", "tmp"),
-                  }),
-                })),
-              ),
-              tempDirectory: path.join(profileDirectory, "antigravity-acp", "tmp"),
-            }),
-          }
+      ...(macCliUsageCache !== undefined
+        ? { runCliUsage: Cache.get(macCliUsageCache, "cli-usage") }
         : {}),
     });
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
@@ -222,10 +273,11 @@ export const AntigravityDriver: ProviderDriver<
       ),
       Effect.orElseSucceed(() => undefined),
     );
-    for (const directory of [
+    for (const directory of new Set([
+      runtimeTempRoot,
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
-    ]) {
+    ])) {
       const removeRetired = yield* retireAntigravityRuntimeTempDirs(directory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -282,7 +334,7 @@ export const AntigravityDriver: ProviderDriver<
         baseEnv: processEnvironment,
         auth,
         userHome,
-        tempDirectory: directories.runtimeTemp,
+        tempDirectory: runtimeTempRoot,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -560,8 +612,11 @@ export const AntigravityDriver: ProviderDriver<
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
       instanceId,
       makeRuntime: makeDisposableRuntime,
-      onAuthenticated: publishCatalog,
-      onSignedOut: Effect.suspend(() => provider.onSignedOut),
+      onAuthenticated: (started, runtime) =>
+        clearMacCliUsageCache.pipe(Effect.andThen(publishCatalog(started, runtime))),
+      onSignedOut: Effect.suspend(() =>
+        clearMacCliUsageCache.pipe(Effect.andThen(provider.onSignedOut)),
+      ),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
     });

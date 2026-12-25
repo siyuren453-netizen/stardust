@@ -6,12 +6,19 @@ import {
   type ModelSelection,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
+  type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderUsageWindow,
   type ServerSettings,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { findModelForOptions } from "@t3tools/shared/model";
 import { antigravityQuotaPool } from "@t3tools/shared/usageLimits";
@@ -642,3 +649,205 @@ export function providerFallbackModelSelection(
   const model = models?.find((model) => model.isDefault) ?? models?.[0];
   return model === undefined ? null : { instanceId, model: model.slug };
 }
+
+const AI_GUARD_EGRESS_STALE_MS = 90_000;
+const AI_GUARD_EGRESS_FUTURE_TOLERANCE_MS = 5_000;
+const decodeAiGuardJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const AI_GUARD_EGRESS_FILES = [
+  { kind: "claude" as const, directory: "claude-ip-guard", defaultPort: 12451 },
+  { kind: "claude" as const, directory: "claude-ip-guard-2", defaultPort: 12453 },
+  { kind: "codex" as const, directory: "codex-ip-guard" },
+] as const;
+
+type AiGuardEgressFileSpec = (typeof AI_GUARD_EGRESS_FILES)[number];
+
+const LOCAL_PROXY_PORT_PATTERN =
+  /^(?:https?|socks5h?):\/\/(?:127\.0\.0\.1|localhost):(\d{1,5})(?:\/|$)/i;
+
+function extractLoopbackProxyPort(rawUrl: string): number | null {
+  const match = LOCAL_PROXY_PORT_PATTERN.exec(rawUrl.trim());
+  if (match === null) return null;
+  const port = Number(match[1]);
+  return Number.isSafeInteger(port) && port >= 1 && port <= 65535 ? port : null;
+}
+
+/** Extracts the local loopback proxy port configured on a provider instance, if any. */
+export function providerInstanceProxyPort(
+  instanceConfig: Pick<ProviderInstanceConfig, "environment"> | undefined,
+): number | null {
+  const environment = instanceConfig?.environment;
+  if (!environment?.length) return null;
+  const byUpperName = new Map<string, string>();
+  for (const variable of environment) {
+    if (typeof variable.value !== "string" || variable.value.trim().length === 0) continue;
+    byUpperName.set(variable.name.toUpperCase(), variable.value);
+  }
+  for (const key of ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] as const) {
+    const raw = byUpperName.get(key);
+    if (raw === undefined) continue;
+    const port = extractLoopbackProxyPort(raw);
+    if (port !== null) return port;
+  }
+  return null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+export function aiGuardBlockedPortsFromStates(
+  entries: ReadonlyArray<{ readonly spec: AiGuardEgressFileSpec; readonly state: unknown }>,
+  nowMs: number,
+): ReadonlySet<number> {
+  const blocked = new Set<number>();
+  for (const { spec, state } of entries) {
+    const record = asRecord(state);
+    if (record === null) continue;
+    const updatedAt = typeof record.updatedAt === "number" ? record.updatedAt : Number.NaN;
+    const age = nowMs - updatedAt;
+    const fresh =
+      Number.isFinite(age) &&
+      age >= -AI_GUARD_EGRESS_FUTURE_TOLERANCE_MS &&
+      age <= AI_GUARD_EGRESS_STALE_MS;
+    if (spec.kind === "claude") {
+      const port =
+        typeof record.listenPort === "number" &&
+        Number.isSafeInteger(record.listenPort) &&
+        record.listenPort >= 1 &&
+        record.listenPort <= 65535
+          ? record.listenPort
+          : spec.defaultPort;
+      if (!fresh || record.ready !== true) {
+        blocked.add(port);
+      }
+      continue;
+    }
+    const slots = Array.isArray(record.slots) ? record.slots : [];
+    for (const rawSlot of slots) {
+      const slot = asRecord(rawSlot);
+      if (slot === null || slot.standby === true) continue;
+      const port =
+        typeof slot.listenPort === "number" &&
+        Number.isSafeInteger(slot.listenPort) &&
+        slot.listenPort >= 1 &&
+        slot.listenPort <= 65535
+          ? slot.listenPort
+          : null;
+      if (port !== null && (!fresh || slot.ready !== true)) {
+        blocked.add(port);
+      }
+    }
+  }
+  return blocked;
+}
+
+export interface AiGuardEgressReader {
+  readonly readBlockedPorts: (nowMs: number) => Effect.Effect<ReadonlySet<number>>;
+  readonly isInstanceEgressBlocked: (
+    settings: Pick<ServerSettings, "providerInstances">,
+    instanceId: ProviderInstanceId,
+    nowMs: number,
+  ) => Effect.Effect<boolean>;
+  readonly blockedInstanceIds: (
+    settings: Pick<ServerSettings, "providerInstances">,
+    instanceIds: ReadonlyArray<ProviderInstanceId>,
+    nowMs: number,
+  ) => Effect.Effect<ReadonlySet<ProviderInstanceId>>;
+}
+
+/**
+ * Reads local `~/.orca/<guard>/egress-state.json` files with an mtime+size cache.
+ * Missing or unreadable files are skipped silently so machines without aiGuard are unaffected.
+ */
+export const makeAiGuardEgressReader = Effect.fn("providerFallback.makeAiGuardEgressReader")(
+  function* (options?: { readonly baseDir?: string }) {
+    const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
+    const path = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    const baseDir =
+      options?.baseDir ?? (path !== undefined ? path.join(homeDirectory, ".orca") : undefined);
+    const fileCache = new Map<
+      string,
+      { readonly mtimeMs: number | null; readonly size: bigint; readonly state: unknown }
+    >();
+
+    const readBlockedPorts = Effect.fn("providerFallback.aiGuard.readBlockedPorts")(function* (
+      nowMs: number,
+    ): Effect.fn.Return<ReadonlySet<number>> {
+      if (fileSystem === undefined || path === undefined || baseDir === undefined) {
+        return new Set<number>();
+      }
+      const loaded: Array<{ readonly spec: AiGuardEgressFileSpec; readonly state: unknown }> = [];
+      for (const spec of AI_GUARD_EGRESS_FILES) {
+        const filePath = path.join(baseDir, spec.directory, "egress-state.json");
+        const statOption = yield* fileSystem.stat(filePath).pipe(Effect.option);
+        if (Option.isNone(statOption) || statOption.value.type !== "File") {
+          fileCache.delete(filePath);
+          continue;
+        }
+        const mtimeMs = Option.isSome(statOption.value.mtime)
+          ? statOption.value.mtime.value.getTime()
+          : null;
+        const size = statOption.value.size;
+        const cached = fileCache.get(filePath);
+        if (cached !== undefined && cached.mtimeMs === mtimeMs && cached.size === size) {
+          loaded.push({ spec, state: cached.state });
+          continue;
+        }
+        const rawOption = yield* fileSystem.readFileString(filePath).pipe(Effect.option);
+        if (Option.isNone(rawOption)) {
+          fileCache.delete(filePath);
+          continue;
+        }
+        const parsedOption = yield* decodeAiGuardJson(rawOption.value).pipe(Effect.option);
+        if (Option.isNone(parsedOption)) {
+          fileCache.delete(filePath);
+          continue;
+        }
+        fileCache.set(filePath, { mtimeMs, size, state: parsedOption.value });
+        loaded.push({ spec, state: parsedOption.value });
+      }
+      return aiGuardBlockedPortsFromStates(loaded, nowMs);
+    });
+
+    const isInstanceEgressBlocked: AiGuardEgressReader["isInstanceEgressBlocked"] = (
+      settings,
+      instanceId,
+      nowMs,
+    ) => {
+      const port = providerInstanceProxyPort(settings.providerInstances[instanceId]);
+      if (port === null) return Effect.succeed(false);
+      return readBlockedPorts(nowMs).pipe(Effect.map((blocked) => blocked.has(port)));
+    };
+
+    const blockedInstanceIds: AiGuardEgressReader["blockedInstanceIds"] = (
+      settings,
+      instanceIds,
+      nowMs,
+    ) => {
+      const bindings: Array<{ readonly instanceId: ProviderInstanceId; readonly port: number }> =
+        [];
+      for (const instanceId of instanceIds) {
+        const port = providerInstanceProxyPort(settings.providerInstances[instanceId]);
+        if (port !== null) bindings.push({ instanceId, port });
+      }
+      if (bindings.length === 0) return Effect.succeed(new Set<ProviderInstanceId>());
+      return readBlockedPorts(nowMs).pipe(
+        Effect.map(
+          (blocked) =>
+            new Set(
+              bindings.filter(({ port }) => blocked.has(port)).map(({ instanceId }) => instanceId),
+            ),
+        ),
+      );
+    };
+
+    return {
+      readBlockedPorts,
+      isInstanceEgressBlocked,
+      blockedInstanceIds,
+    } satisfies AiGuardEgressReader;
+  },
+);

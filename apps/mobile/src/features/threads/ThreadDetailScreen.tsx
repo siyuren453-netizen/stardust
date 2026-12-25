@@ -2173,6 +2173,12 @@ function ThreadDetailBody(
                       : handleEditPendingMessage
                   }
                   contentPresentation={props.contentPresentation}
+                  onReconnect={
+                    props.connectionStateLabel === "offline" ||
+                    props.connectionStateLabel === "error"
+                      ? props.onReconnectEnvironment
+                      : undefined
+                  }
                   threadTitle={displayThreadTitle(props.selectedThread.title, messages)}
                   latestRun={props.activityRun}
                   activeWorkStartedAt={props.activeWorkStartedAt}

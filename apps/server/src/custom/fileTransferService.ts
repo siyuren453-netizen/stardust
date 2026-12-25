@@ -16,11 +16,14 @@ import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import type * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { heavyStorage, readFileTransferMaxBytes } from "./heavyDataDir.ts";
 
 import {
   buildTextItemName,
   buildTextPreview,
   clampFileTransferWaitTimeoutMs,
+  FILE_TRANSFER_DEFAULT_MAX_TOTAL_BYTES,
   FILE_TRANSFER_DOWNLOAD_TICKET_MAX_USES,
   FILE_TRANSFER_DOWNLOAD_TICKET_TTL_MS,
   FILE_TRANSFER_INLINE_TEXT_MAX_BYTES,
@@ -212,6 +215,24 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     1,
     Math.trunc(options.maxTextBytes ?? FILE_TRANSFER_MAX_TEXT_BYTES),
   );
+  const fixedMaxTotalBytes =
+    options.maxTotalBytes !== undefined
+      ? Math.max(1, Math.trunc(options.maxTotalBytes))
+      : undefined;
+  const resolveQuotaBytes: Effect.Effect<number> =
+    fixedMaxTotalBytes !== undefined
+      ? Effect.succeed(fixedMaxTotalBytes)
+      : options.resolveMaxTotalBytes !== undefined
+        ? options
+            .resolveMaxTotalBytes()
+            .pipe(
+              Effect.map((value) =>
+                Number.isFinite(value) && value > 0
+                  ? Math.max(1, Math.trunc(value))
+                  : FILE_TRANSFER_DEFAULT_MAX_TOTAL_BYTES,
+              ),
+            )
+        : Effect.succeed(FILE_TRANSFER_DEFAULT_MAX_TOTAL_BYTES);
   const inlineTextMaxBytes = Math.max(
     64,
     Math.trunc(options.inlineTextMaxBytes ?? FILE_TRANSFER_INLINE_TEXT_MAX_BYTES),
@@ -305,6 +326,21 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     }),
   );
 
+  const currentUsedBytes = (nowMs: number) =>
+    currentItems.reduce(
+      (sum, item) =>
+        item.expiresAtMs > nowMs
+          ? sum + (item.kind === "text" ? (item.textSizeBytes ?? item.sizeBytes) : item.sizeBytes)
+          : sum,
+      0,
+    );
+
+  const quotaExceededError = (limit: number, used: number, incoming: number) =>
+    new FileTransferTooLargeError({
+      message: `文件互传总空间已超过配额（上限 ${formatByteLimitLabel(limit)}，当前已用 ${formatByteLimitLabel(used)}，本次写入 ${formatByteLimitLabel(incoming)}），请先清理旧文件或调大配额后重试。`,
+      maxBytes: limit,
+    });
+
   const persistCurrentIndex = Effect.fn("FileTransferService.persistIndex")(function* (
     operation: string,
   ) {
@@ -314,68 +350,6 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
       catch: (cause) => new FileTransferStorageError({ operation, cause }),
     });
   });
-
-  const registerFile: RegisterFile = Effect.fn("FileTransferService.registerFile")(function* (
-    id: string,
-    storedFileName: string,
-    sanitizedName: string,
-    sizeBytes: number,
-    input: {
-      readonly mimeType?: string | undefined;
-      readonly sourceClient?: string | undefined;
-      readonly sourceLabel?: string | undefined;
-    },
-  ) {
-    const nowMs = yield* Clock.currentTimeMillis;
-    const expiresAtMs = nowMs + retentionMs;
-    const record: StoredFileTransferItem = {
-      id,
-      kind: "file",
-      name: sanitizedName,
-      storedFileName,
-      sizeBytes,
-      ...resolveFileMimeAndPreviewability(sanitizedName, input.mimeType),
-      ...normalizeSourceClient(input.sourceClient),
-      ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}),
-      createdAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
-      expiresAt: DateTime.formatIso(DateTime.makeUnsafe(expiresAtMs)),
-      createdAtMs: nowMs,
-      expiresAtMs,
-    };
-    const previousItems = currentItems;
-    const previousVersion = currentVersion;
-    currentItems = [record, ...currentItems];
-    currentVersion += 1;
-
-    yield* persistCurrentIndex("upload.persist").pipe(
-      Effect.tapError(() =>
-        Effect.sync(() => {
-          currentItems = previousItems;
-          currentVersion = previousVersion;
-        }),
-      ),
-    );
-
-    broadcastChange({ version: currentVersion, reason: "upload", itemId: id });
-    return {
-      version: currentVersion,
-      item: toPublicItem(record),
-    };
-  }, Effect.uninterruptible);
-
-  const { sweepUploads, initUpload, readUpload, writeChunk, completeUpload, cancelUpload } =
-    createFileTransferUploadSessions({
-      baseDir,
-      filesDirResolved,
-      requireIndex,
-      maxFileBytes,
-      renameImpl,
-      renameRetryDelaysMs,
-      stateLock,
-      getItems: () => currentItems,
-      getVersion: () => currentVersion,
-      registerFile,
-    });
 
   const removeItemsUnlocked = Effect.fn("FileTransferService.removeItems")(function* (
     items: readonly StoredFileTransferItem[],
@@ -427,6 +401,95 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     const removedOrphanParts = sweepParts ? yield* sweepOrphanPartFiles() : 0;
     return { removedCount, removedOrphanParts };
   });
+
+  const ensureQuotaUnlocked = Effect.fn("FileTransferService.ensureQuotaUnlocked")(function* (
+    incomingBytes: number,
+    nowMs: number,
+  ) {
+    const limit = yield* resolveQuotaBytes;
+    let used = currentUsedBytes(nowMs);
+    if (used + incomingBytes <= limit) {
+      return;
+    }
+    yield* pruneExpiredItemsUnlocked(false, nowMs).pipe(Effect.ignore);
+    used = currentUsedBytes(nowMs);
+    if (used + incomingBytes > limit) {
+      return yield* quotaExceededError(limit, used, incomingBytes);
+    }
+  });
+
+  const checkQuota = Effect.fn("FileTransferService.checkQuota")(function* (incomingBytes: number) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const limit = yield* resolveQuotaBytes;
+    if (currentUsedBytes(nowMs) + incomingBytes <= limit) {
+      return;
+    }
+    yield* stateLock.withPermits(1)(ensureQuotaUnlocked(incomingBytes, nowMs));
+  });
+
+  const registerFile: RegisterFile = Effect.fn("FileTransferService.registerFile")(function* (
+    id: string,
+    storedFileName: string,
+    sanitizedName: string,
+    sizeBytes: number,
+    input: {
+      readonly mimeType?: string | undefined;
+      readonly sourceClient?: string | undefined;
+      readonly sourceLabel?: string | undefined;
+    },
+  ) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    yield* ensureQuotaUnlocked(sizeBytes, nowMs);
+    const expiresAtMs = nowMs + retentionMs;
+    const record: StoredFileTransferItem = {
+      id,
+      kind: "file",
+      name: sanitizedName,
+      storedFileName,
+      sizeBytes,
+      ...resolveFileMimeAndPreviewability(sanitizedName, input.mimeType),
+      ...normalizeSourceClient(input.sourceClient),
+      ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}),
+      createdAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+      expiresAt: DateTime.formatIso(DateTime.makeUnsafe(expiresAtMs)),
+      createdAtMs: nowMs,
+      expiresAtMs,
+    };
+    const previousItems = currentItems;
+    const previousVersion = currentVersion;
+    currentItems = [record, ...currentItems];
+    currentVersion += 1;
+
+    yield* persistCurrentIndex("upload.persist").pipe(
+      Effect.tapError(() =>
+        Effect.sync(() => {
+          currentItems = previousItems;
+          currentVersion = previousVersion;
+        }),
+      ),
+    );
+
+    broadcastChange({ version: currentVersion, reason: "upload", itemId: id });
+    return {
+      version: currentVersion,
+      item: toPublicItem(record),
+    };
+  }, Effect.uninterruptible);
+
+  const { sweepUploads, initUpload, readUpload, writeChunk, completeUpload, cancelUpload } =
+    createFileTransferUploadSessions({
+      baseDir,
+      filesDirResolved,
+      requireIndex,
+      maxFileBytes,
+      checkQuota,
+      renameImpl,
+      renameRetryDelaysMs,
+      stateLock,
+      getItems: () => currentItems,
+      getVersion: () => currentVersion,
+      registerFile,
+    });
 
   const runCleanup = Effect.fn("FileTransferService.runCleanup")(
     function* (sweepParts: boolean) {
@@ -485,6 +548,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     requireIndex,
     filesDirResolved,
     maxFileBytes,
+    checkQuota,
     activePartFiles,
     renameImpl,
     renameRetryDelaysMs,
@@ -508,6 +572,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
         maxBytes: maxTextBytes,
       });
     }
+    yield* checkQuota(sizeBytes);
 
     const id = NodeCrypto.randomUUID();
     const name = buildTextItemName(input.text, input.title);
@@ -536,6 +601,15 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     return yield* stateLock.withPermits(1)(
       Effect.gen(function* () {
         const nowMs = yield* Clock.currentTimeMillis;
+        yield* ensureQuotaUnlocked(sizeBytes, nowMs).pipe(
+          Effect.tapError(() =>
+            splitTextPath !== null
+              ? Effect.promise(() =>
+                  NodeFSP.rm(splitTextPath, { force: true }).catch(() => undefined),
+                )
+              : Effect.void,
+          ),
+        );
         const expiresAtMs = nowMs + retentionMs;
         const record: StoredFileTransferItem = {
           id,
@@ -866,7 +940,17 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
 
 const makeFileTransferService = Effect.fn("FileTransferService.make")(function* () {
   const config = yield* ServerConfig.ServerConfig;
-  return yield* makeFileTransferServiceForDir(config.stateDir);
+  const settingsService = yield* Effect.serviceOption(ServerSettingsService);
+  const { location } = yield* heavyStorage(config.stateDir);
+  const resolveMaxTotalBytes = () =>
+    Option.isSome(settingsService)
+      ? readFileTransferMaxBytes(config.stateDir).pipe(
+          Effect.provideService(ServerSettingsService, settingsService.value),
+        )
+      : readFileTransferMaxBytes(config.stateDir);
+  return yield* makeFileTransferServiceForDir(location.activePath, {
+    resolveMaxTotalBytes,
+  });
 });
 
 export const layer = Layer.effect(FileTransferService, makeFileTransferService());

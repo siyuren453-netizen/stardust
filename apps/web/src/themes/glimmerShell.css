@@ -1,5 +1,5 @@
 :root {
-  --shell-selected-row: rgba(255, 182, 41, 0.2);
+  --shell-selected-row: var(--glimmer-accent-soft);
   --glimmer-mark-top: color-mix(in oklab, var(--primary) 76%, white);
   --glimmer-mark-mid: var(--primary);
   --glimmer-mark-bottom: color-mix(in oklab, var(--primary) 78%, black);
@@ -14,15 +14,11 @@
   --glimmer-mark-shade: color-mix(in oklab, var(--primary-foreground) 48%, var(--primary));
 }
 
-html:root.dark {
-  --shell-selected-row: rgba(255, 191, 70, 0.17);
-}
-html:root[data-theme-id="stardust"]:not(.dark) {
+html:root:not(.dark) {
   --glimmer-ok: #248a3d;
 }
-html:root[data-theme-id="stardust"].dark {
+html:root.dark {
   --glimmer-ok: #30d158;
-  --shell-selected-row: rgba(255, 191, 70, 0.17);
 }
 html:root[data-theme-id="glimmer-paper"]:not(.dark) {
   --glimmer-ok: #2e6a3c;
@@ -37,23 +33,19 @@ html:root[data-theme-id="glimmer-celadon"].dark {
   --glimmer-ok: #6ccb8f;
 }
 
-html:root:is(
-    [data-theme-id="stardust"],
-    [data-theme-id="glimmer-paper"],
-    [data-theme-id="glimmer-celadon"]
-  ):is(.dark, :not(.dark)) {
+html:root:is(.dark, :not(.dark)) {
   --glimmer-bg: var(--app-theme-chrome);
   --glimmer-desk: var(--app-theme-canvas);
   --glimmer-sub: var(--app-theme-canvas);
   --glimmer-raise: var(--app-theme-surface-raised);
-  --glimmer-elev: var(--app-theme-canvas);
+  --glimmer-elev: var(--app-theme-surface);
   --glimmer-line: var(--app-theme-border);
   --glimmer-line-strong: var(--app-theme-input);
   --glimmer-hair: var(--app-theme-border);
   --glimmer-t1: var(--app-theme-text);
   --glimmer-t2: var(--app-theme-text-muted);
   --glimmer-t3: var(--app-theme-secondary-label);
-  --glimmer-pick: var(--app-theme-canvas);
+  --glimmer-pick: var(--glimmer-accent-soft);
   --glimmer-pick-desk: var(--app-theme-sidebar-row-active);
   --glimmer-hover: var(--app-theme-sidebar-row-hover);
   --glimmer-seg: var(--app-theme-sidebar-control-surface);
@@ -234,12 +226,12 @@ html:root:is(
   background: var(--glimmer-hover);
 }
 .shell-primary-nav :is(a, button)[aria-current="page"] {
-  background: var(--glimmer-hover);
-  color: var(--glimmer-t1);
+  background: var(--shell-selected-row);
+  color: var(--glimmer-lamp-text);
   font-weight: 600;
 }
 .shell-primary-nav :is(a, button):focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
 .shell-rail-badge,

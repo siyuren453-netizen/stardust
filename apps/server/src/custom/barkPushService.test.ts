@@ -1223,6 +1223,171 @@ describe("Bark Push HTTP routes authentication & validation", () => {
         const testBody = (yield* Effect.promise(() => rTest.json())) as Record<string, unknown>;
         expect(testBody.ok).toBe(true);
         expect(testBody.statusCode).toBe(200);
+
+        // Multi-target config (iPhone + iPad) via HTTP route + recentDeliveries cap
+        const rMultiSave = yield* Effect.promise(() =>
+          operator.handler(
+            new Request("http://127.0.0.1/api/custom/bark-push/config", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                enabled: true,
+                targets: [
+                  { id: "iphone", label: "iPhone", serverUrl: "https://api.day.app/IphoneKey123/" },
+                  { id: "ipad", label: "iPad", serverUrl: "https://api.day.app/IpadKey456/" },
+                ],
+              }),
+            }),
+          ),
+        );
+        expect(rMultiSave.status).toBe(200);
+        const multiSaved = (yield* Effect.promise(() => rMultiSave.json())) as {
+          readonly ok: boolean;
+          readonly serverUrl: string;
+          readonly targets: ReadonlyArray<{
+            readonly id: string;
+            readonly label: string;
+            readonly maskedUrl: string;
+          }>;
+          readonly recentDeliveries: ReadonlyArray<unknown>;
+        };
+        expect(multiSaved.ok).toBe(true);
+        expect(multiSaved.serverUrl).toBe("https://api.day.app/IphoneKey123");
+        expect(multiSaved.targets).toHaveLength(2);
+        expect(multiSaved.targets[1]?.maskedUrl).toBe("https://api.day.app/Ip***56");
+        expect(multiSaved.recentDeliveries.length).toBeGreaterThanOrEqual(1);
+
+        const rMultiTest = yield* Effect.promise(() =>
+          operator.handler(
+            new Request("http://127.0.0.1/api/custom/bark-push/test", { method: "POST" }),
+          ),
+        );
+        expect(rMultiTest.status).toBe(200);
+        const multiTestBody = (yield* Effect.promise(() => rMultiTest.json())) as {
+          readonly ok: boolean;
+          readonly deliveries?: ReadonlyArray<{ readonly targetId: string; readonly ok: boolean }>;
+        };
+        expect(multiTestBody.ok).toBe(true);
+        expect(multiTestBody.deliveries?.map((entry) => entry.targetId)).toEqual([
+          "iphone",
+          "ipad",
+        ]);
+      }),
+  );
+
+  it.effect(
+    "supports multi-target delivery (partial failures, secret isolation, reload) and caps in-memory recentDeliveries at 20 entries",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = yield* Effect.promise(() => makeTempStateDir());
+        const hitUrls: string[] = [];
+        const fetchMock: typeof fetch = vi.fn(async (input) => {
+          const url =
+            typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          hitUrls.push(url);
+          if (url.includes("IpadFailKey")) {
+            return new Response(JSON.stringify({ code: 400, message: "bad device token" }), {
+              status: 400,
+            });
+          }
+          return new Response(JSON.stringify({ code: 200, message: "success" }), { status: 200 });
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* BarkPushService;
+
+          // Reject duplicate target URLs.
+          const dupErr = yield* service
+            .saveConfig({
+              enabled: true,
+              targets: [
+                { id: "a", label: "iPhone", serverUrl: "https://api.day.app/SameKey123" },
+                { id: "b", label: "iPad", serverUrl: "https://api.day.app/SameKey123/" },
+              ],
+            })
+            .pipe(Effect.flip);
+          expect(dupErr).toBeInstanceOf(BarkPushValidationError);
+
+          // Save 3 targets: iPhone (enabled), iPad (enabled, fails), Backup (disabled).
+          const saved = yield* service.saveConfig({
+            enabled: true,
+            targets: [
+              {
+                id: "iphone",
+                label: "iPhone",
+                serverUrl: "https://api.day.app/IphoneOkKey1",
+                enabled: true,
+              },
+              {
+                id: "ipad",
+                label: "iPad",
+                serverUrl: "https://api.day.app/IpadFailKey2",
+                enabled: true,
+              },
+              {
+                id: "mac",
+                label: "备用机",
+                serverUrl: "https://api.day.app/DisabledKey3",
+                enabled: false,
+              },
+            ],
+          });
+          expect(saved.targets).toHaveLength(3);
+          expect(saved.serverUrl).toBe("https://api.day.app/IphoneOkKey1");
+
+          // Plain bark-push.json must never contain device keys.
+          const rawConfig = yield* Effect.promise(() =>
+            NodeFSP.readFile(NodePath.join(stateDir, "bark-push.json"), "utf8"),
+          );
+          expect(rawConfig).not.toContain("IphoneOkKey1");
+          expect(rawConfig).not.toContain("IpadFailKey2");
+          expect(rawConfig).not.toContain("DisabledKey3");
+
+          // Send delivers to the 2 enabled targets only; succeeds partially and logs both targets.
+          const delivery = yield* service.send({
+            title: "多设备测试",
+            body: "同时推送到 iPhone 和 iPad",
+            url: "glimmer://",
+          });
+          expect(delivery.ok).toBe(true);
+          expect(delivery.statusCode).toBe(200);
+          expect(delivery.error).toContain("iPad");
+          expect(delivery.deliveries).toHaveLength(2);
+          expect(hitUrls).toEqual([
+            "https://api.day.app/IphoneOkKey1",
+            "https://api.day.app/IpadFailKey2",
+          ]);
+
+          // Send 12 more notifications (24 more delivery entries) -> ring buffer caps strictly at 20 newest entries.
+          for (let index = 1; index <= 12; index += 1) {
+            yield* service.send({
+              title: `通知 #${index}`,
+              body: "body",
+              url: "glimmer://",
+            });
+          }
+          const logs = yield* service.getRecentDeliveries;
+          expect(logs).toHaveLength(20);
+          expect(logs[0]?.title).toBe("通知 #12");
+          expect(JSON.stringify(logs)).not.toContain("IphoneOkKey1");
+          expect(JSON.stringify(logs)).not.toContain("IpadFailKey2");
+        }).pipe(Effect.provide(layerWithOptions({ stateDir, fetchImpl: fetchMock })));
+
+        // Reloading service restores all 3 targets from metadata + ServerSecretStore.
+        yield* Effect.gen(function* () {
+          const service = yield* BarkPushService;
+          const reloaded = yield* service.getConfig;
+          expect(reloaded.enabled).toBe(true);
+          expect(
+            reloaded.targets.map((target) => [target.id, target.label, target.enabled]),
+          ).toEqual([
+            ["iphone", "iPhone", true],
+            ["ipad", "iPad", true],
+            ["mac", "备用机", false],
+          ]);
+          expect(reloaded.targets[0]?.serverUrl).toBe("https://api.day.app/IphoneOkKey1");
+          expect(reloaded.recentDeliveries).toEqual([]);
+        }).pipe(Effect.provide(layerWithOptions({ stateDir, fetchImpl: fetchMock })));
       }),
   );
 });

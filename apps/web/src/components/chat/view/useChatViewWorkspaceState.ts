@@ -48,6 +48,7 @@ import {
   derivePhase,
   findRevertCheckpoint,
   isLatestRunSettled,
+  type TimelineEntry,
 } from "../../../session-logic";
 import { useDeviceState } from "../../../state/device";
 import { useThreadCheckpointSummaries } from "../../../state/entities";
@@ -392,7 +393,18 @@ export function useChatViewWorkspaceState(input: {
       }) as const,
   );
   const timelineEntries = data.isServerThread ? serverTimelineEntries : draftTimelineEntries;
-  const timelineMessages: ChatMessage[] = timelineEntries.flatMap((entry) =>
+  const messageTimelineEntries = timelineEntries.filter((entry) => entry.kind === "message");
+  const [stablePromptHistory, setStablePromptHistory] =
+    useState<ReadonlyArray<TimelineEntry>>(messageTimelineEntries);
+  const promptHistoryEntries =
+    stablePromptHistory.length === messageTimelineEntries.length &&
+    stablePromptHistory.every((entry, index) => entry === messageTimelineEntries[index])
+      ? stablePromptHistory
+      : messageTimelineEntries;
+  if (promptHistoryEntries !== stablePromptHistory) {
+    setStablePromptHistory(promptHistoryEntries);
+  }
+  const timelineMessages: ChatMessage[] = promptHistoryEntries.flatMap((entry) =>
     entry.kind === "message" ? [entry.message] : [],
   );
   const timelineEmpty = timelineEntries.length === 0 && !hasStreamedTimelineRows;
@@ -863,6 +875,7 @@ export function useChatViewWorkspaceState(input: {
     timelineEntriesInput,
     draftTimelineEntries,
     timelineEntries,
+    promptHistoryEntries,
     timelineMessages,
     timelineEmpty,
     displayedTimelineKey,

@@ -10,6 +10,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
+  DEFAULT_SERVER_SETTINGS,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -25,6 +26,8 @@ import * as TestClock from "effect/testing/TestClock";
 import { afterEach, describe } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerConfig from "../config.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import { makeFileTransferRoutes } from "./fileTransferRoute.ts";
 import { createFileTransferUploadSessions } from "./fileTransferUploadSessions.ts";
 import {
@@ -47,6 +50,7 @@ import {
   clampFileTransferWaitTimeoutMs,
   extractSafeFileExtension,
   isValidFileTransferId,
+  layer as fileTransferLayer,
   makeFileTransferServiceForDir,
   resolveFileMimeAndPreviewability,
   sanitizeFileTransferFileName,
@@ -1856,5 +1860,143 @@ describe("File transfer HTTP routes auth, range download, SVG guard & SSE", () =
         );
         expect(rHostExhausted.status).toBe(401);
       }),
+  );
+});
+
+describe("FileTransferService heavyDataDir integration & total disk quota", () => {
+  it.effect(
+    "enforces configurable total disk quota across stream upload, resumable upload, and text items, and reclaims expired space first",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(FIXED_START_MS);
+        const dir = yield* Effect.promise(makeTempStateDir);
+        const service = yield* makeFileTransferServiceForDir(dir, {
+          maxFileBytes: 100,
+          maxTextBytes: 100,
+          maxTotalBytes: 20,
+          retentionMs: 60_000,
+          enableBackgroundCleanup: false,
+        });
+
+        const first = yield* service.uploadFileStream({
+          name: "a.bin",
+          stream: Stream.make(new TextEncoder().encode("1234567890")),
+        });
+        expect(first.item.sizeBytes).toBe(10);
+
+        // Stream upload exceeding total quota (10 + 11 > 20) fails with a clear quota message.
+        const streamErr = yield* service
+          .uploadFileStream({
+            name: "b.bin",
+            expectedBytes: 11,
+            stream: Stream.make(new TextEncoder().encode("12345678901")),
+          })
+          .pipe(Effect.flip);
+        expect(streamErr).toBeInstanceOf(FileTransferTooLargeError);
+        expect(streamErr.message).toContain("配额");
+        if (streamErr._tag === "FileTransferTooLargeError") {
+          expect(streamErr.maxBytes).toBe(20);
+        }
+
+        // Resumable upload exceeding total quota is rejected during initUpload.
+        const initErr = yield* service
+          .initUpload({ name: "chunked.bin", sizeBytes: 11 })
+          .pipe(Effect.flip);
+        expect(initErr).toBeInstanceOf(FileTransferTooLargeError);
+        expect(initErr.message).toContain("配额");
+
+        // Text item exceeding total quota is rejected before persistence.
+        const textErr = yield* service.createTextItem({ text: "12345678901" }).pipe(Effect.flip);
+        expect(textErr).toBeInstanceOf(FileTransferTooLargeError);
+        expect(textErr.message).toContain("配额");
+
+        // A 10-byte text item fits exactly (10 + 10 = 20).
+        const okText = yield* service.createTextItem({ text: "0123456789" });
+        expect(okText.item.sizeBytes).toBe(10);
+
+        // After retention expires, uploading a new 15-byte file automatically reclaims expired entries and succeeds.
+        yield* TestClock.adjust("2 minutes");
+        const afterExpiry = yield* service.uploadFileStream({
+          name: "fresh.bin",
+          stream: Stream.make(new TextEncoder().encode("123456789012345")),
+        });
+        expect(afterExpiry.item.sizeBytes).toBe(15);
+        expect((yield* service.listItems).items.map((item) => item.name)).toEqual(["fresh.bin"]);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "uses mounted heavyDataDir and ServerSettings.fileTransferMaxBytes, and safely falls back to stateDir when heavyDataDir is unavailable",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = yield* Effect.promise(makeTempStateDir);
+        const heavyDir = yield* Effect.promise(makeTempStateDir);
+
+        // 1) Mounted heavyDataDir stores files there and enforces ServerSettings.fileTransferMaxBytes.
+        const mountedLayer = fileTransferLayer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ServerConfig.ServerConfig, {
+                stateDir,
+              } as ServerConfig.ServerConfig["Service"]),
+              Layer.mock(ServerSettingsService)({
+                getSettings: Effect.succeed({
+                  ...DEFAULT_SERVER_SETTINGS,
+                  heavyDataDir: heavyDir,
+                  fileTransferMaxBytes: 12,
+                }),
+              }),
+              NodeServices.layer,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* FileTransferService;
+          const saved = yield* service.uploadFileStream({
+            name: "ssd.txt",
+            stream: Stream.make(new TextEncoder().encode("hello")),
+          });
+          const resolved = yield* service.resolveDownloadFile(saved.item.id);
+          const realHeavy = yield* Effect.promise(() => NodeFSP.realpath(heavyDir));
+          expect(resolved.filePath.startsWith(NodePath.join(realHeavy, "file-transfer"))).toBe(
+            true,
+          );
+          const overQuota = yield* service
+            .uploadFileStream({
+              name: "too-much.txt",
+              stream: Stream.make(new TextEncoder().encode("12345678")),
+            })
+            .pipe(Effect.flip);
+          expect(overQuota._tag).toBe("FileTransferTooLargeError");
+        }).pipe(Effect.provide(mountedLayer));
+
+        // 2) Unavailable heavyDataDir (e.g. unmounted path / relative path) safely falls back to stateDir.
+        const fallbackLayer = fileTransferLayer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ServerConfig.ServerConfig, {
+                stateDir,
+              } as ServerConfig.ServerConfig["Service"]),
+              Layer.mock(ServerSettingsService)({
+                getSettings: Effect.succeed({
+                  ...DEFAULT_SERVER_SETTINGS,
+                  heavyDataDir: "/Volumes/DefinitelyNotMountedExternalDisk/stardust",
+                  fileTransferMaxBytes: 64,
+                }),
+              }),
+              NodeServices.layer,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* FileTransferService;
+          const saved = yield* service.uploadFileStream({
+            name: "local.txt",
+            stream: Stream.make(new TextEncoder().encode("fallback")),
+          });
+          const resolved = yield* service.resolveDownloadFile(saved.item.id);
+          expect(resolved.filePath.startsWith(NodePath.join(stateDir, "file-transfer"))).toBe(true);
+        }).pipe(Effect.provide(fallbackLayer));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

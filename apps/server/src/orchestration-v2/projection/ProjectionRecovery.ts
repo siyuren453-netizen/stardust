@@ -49,6 +49,156 @@ import type { makeProjectionControls } from "./ProjectionControls.ts";
 import type { makeProjectionRecords } from "./ProjectionRecords.ts";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+/** Bounded fallback TTL when a provider reports a usage_limit failure without resetAt. */
+export const MISSING_USAGE_LIMIT_RESET_TTL_MS = 30 * 60 * 1000;
+const MISSING_USAGE_LIMIT_RESET_DAYS = MISSING_USAGE_LIMIT_RESET_TTL_MS / 86_400_000;
+
+export function effectiveUsageLimitResetAt(
+  resetAt: string | null | undefined,
+  anchor: DateTime.Utc,
+): string {
+  return (
+    resetAt ??
+    DateTime.formatIso(
+      DateTime.makeUnsafe(DateTime.toEpochMillis(anchor) + MISSING_USAGE_LIMIT_RESET_TTL_MS),
+    )
+  );
+}
+
+/**
+ * Queries armed usage-limit threads whose own resetAt is still in the future,
+ * limited to the given provider instances whose pool/fallback peer has recovered.
+ */
+export const getEarlyLimitRecoveryCandidates = Effect.fn(
+  "ProjectionStore.getEarlyLimitRecoveryCandidates",
+)(
+  function* (
+    sql: SqlClient.SqlClient,
+    options: {
+      readonly now: DateTime.Utc;
+      readonly providerInstanceIds: ReadonlyArray<ProviderInstanceId>;
+    },
+  ) {
+    if (options.providerInstanceIds.length === 0)
+      return [] as Array<ProjectionLimitRecoveryCandidate>;
+    const nowIso = DateTime.formatIso(options.now);
+    const rows = yield* sql<{
+      readonly payload_json: string;
+      readonly run_id: string;
+      readonly completed_at: string | null;
+      readonly failure_payload_json: string;
+      readonly last_error: string | null;
+    }>`
+      SELECT t.payload_json, r.run_id, r.completed_at,
+        item.payload_json AS failure_payload_json,
+        (
+          SELECT json_extract(session.payload_json, '$.lastError')
+          FROM orchestration_v2_projection_provider_session_bindings binding
+          CROSS JOIN orchestration_v2_projection_provider_sessions session
+            ON session.provider_session_id = binding.provider_session_id
+          WHERE binding.thread_id = t.thread_id
+            AND session.provider_instance_id = t.provider_instance_id
+          ORDER BY session.updated_at DESC, session.provider_session_id DESC
+          LIMIT 1
+        ) AS last_error
+      FROM orchestration_v2_projection_threads t
+      INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
+        SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+        WHERE latest.thread_id = t.thread_id
+          AND latest.status <> 'queued'
+          AND NOT (
+            latest.status = 'cancelled'
+            AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+          )
+        ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+          latest.ordinal DESC, latest.run_id DESC
+        LIMIT 1
+      ) AND r.status = 'failed'
+      INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
+        SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
+        WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
+          AND error.type = 'error' AND error.status = 'failed'
+          AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
+        ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+        LIMIT 1
+      )
+      WHERE t.deleted_at IS NULL
+        AND t.thread_id IN (
+          SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
+          WHERE failure.type = 'error' AND failure.status = 'failed'
+            AND CASE WHEN json_valid(failure.payload_json) THEN
+              json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
+              ELSE 0 END
+        )
+        AND t.archived_at IS NULL
+        AND t.provider_instance_id IN (SELECT value FROM json_each(${encodeIdList(options.providerInstanceIds)}))
+        AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+        AND json_valid(item.payload_json)
+        AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
+        AND json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+        AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+        AND (
+          (
+            json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
+            AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
+          )
+          OR (
+            json_extract(item.payload_json, '$.failure.resetAt') IS NULL
+            AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT NULL
+          )
+        )
+        AND julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) > julianday(${nowIso})
+        AND (
+          json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+          OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${nowIso})
+          OR (
+            json_extract(t.payload_json, '$.limitRecovery.snooze') = 1
+            AND julianday(json_extract(t.payload_json, '$.snoozedUntil')) = julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt'))
+          )
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+          WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+        )
+      ORDER BY t.thread_id
+    `;
+    const candidates: Array<ProjectionLimitRecoveryCandidate> = [];
+    for (const row of rows) {
+      const thread = yield* decodeThreadPayload(row.payload_json);
+      const item = yield* decodeTurnItemPayload(row.failure_payload_json);
+      const summary = threadErrorSummary(
+        item.type === "error" ? item.failure : null,
+        row.last_error,
+      );
+      if (summary.lastErrorClass !== "usage_limit") continue;
+      const latestRunCompletedAt =
+        row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at);
+      const runId = RunId.make(row.run_id);
+      const usageLimitResetAt =
+        summary.usageLimitResetAt ??
+        (thread.limitRecovery?.runId === runId
+          ? thread.limitRecovery.resetAt
+          : effectiveUsageLimitResetAt(null, latestRunCompletedAt ?? thread.updatedAt));
+      candidates.push({
+        id: thread.id,
+        status: "failed",
+        lastErrorClass: summary.lastErrorClass,
+        usageLimitResetAt,
+        latestRunId: runId,
+        latestRunCompletedAt,
+        updatedAt: thread.updatedAt,
+        archivedAt: thread.archivedAt,
+        settledOverride: thread.settledOverride,
+        pendingRuntimeRequest: null,
+        limitRecovery: thread.limitRecovery ?? null,
+        snoozedUntil: thread.snoozedUntil ?? null,
+      });
+    }
+    return candidates;
+  },
+  Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+);
+
 export function makeProjectionRecovery(
   sql: SqlClient.SqlClient,
   LIVE_NODES_INDEX: ReturnType<typeof makeProjectionSql>["LIVE_NODES_INDEX"],
@@ -99,8 +249,15 @@ export function makeProjectionRecovery(
           const instanceId = ProviderInstanceId.make(provider_instance_id);
           const reset = typeof reset_at === "string" ? Date.parse(reset_at) : Number.NaN;
           if (Number.isFinite(reset)) return reset > nowMs ? [instanceId] : [];
+          const completedMs = Date.parse(completed_at);
+          if (
+            Number.isFinite(completedMs) &&
+            completedMs + MISSING_USAGE_LIMIT_RESET_TTL_MS <= nowMs
+          ) {
+            return [];
+          }
           const recoveredAt = recoveredAtByInstance?.get(instanceId);
-          return recoveredAt !== undefined && Date.parse(recoveredAt) > Date.parse(completed_at)
+          return recoveredAt !== undefined && Date.parse(recoveredAt) > completedMs
             ? []
             : [instanceId];
         }),
@@ -169,14 +326,28 @@ export function makeProjectionRecovery(
           AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
           AND json_valid(item.payload_json)
           AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
-          AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
-          AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
+          AND (
+            json_extract(item.payload_json, '$.failure.resetAt') IS NULL
+            OR julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
+          )
           AND (
             (
               json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
-              AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
+              AND (
+                (
+                  json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
+                  AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
+                )
+                OR (
+                  json_extract(item.payload_json, '$.failure.resetAt') IS NULL
+                  AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT NULL
+                )
+              )
               AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-              AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
+              AND COALESCE(
+                julianday(json_extract(item.payload_json, '$.failure.resetAt')),
+                julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt'))
+              ) <= julianday(${DateTime.formatIso(options.now)})
               AND (
                 json_extract(t.payload_json, '$.snoozedUntil') IS NULL
                 OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
@@ -185,11 +356,24 @@ export function makeProjectionRecovery(
             OR (
               (
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
-                OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
+                OR (
+                  json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
+                  AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
+                )
+                OR (
+                  json_extract(item.payload_json, '$.failure.resetAt') IS NULL
+                  AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NULL
+                )
               )
               AND (
                 ${booleanInt(options.autoResume)}
-                OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                OR (
+                  ${booleanInt(options.snooze)}
+                  AND COALESCE(
+                    julianday(json_extract(item.payload_json, '$.failure.resetAt')),
+                    julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt'))) + ${MISSING_USAGE_LIMIT_RESET_DAYS}
+                  ) > julianday(${DateTime.formatIso(options.now)})
+                )
               )
               -- A subagent of a settled, archived or deleted parent is abandoned work.
               AND NOT EXISTS (
@@ -219,14 +403,21 @@ export function makeProjectionRecovery(
           row.last_error,
         );
         if (summary.lastErrorClass !== "usage_limit") continue;
+        const latestRunCompletedAt =
+          row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at);
+        const runId = RunId.make(row.run_id);
+        const usageLimitResetAt =
+          summary.usageLimitResetAt ??
+          (thread.limitRecovery?.runId === runId
+            ? thread.limitRecovery.resetAt
+            : effectiveUsageLimitResetAt(null, latestRunCompletedAt ?? thread.updatedAt));
         candidates.push({
           id: thread.id,
           status: "failed",
           lastErrorClass: summary.lastErrorClass,
-          usageLimitResetAt: summary.usageLimitResetAt,
-          latestRunId: RunId.make(row.run_id),
-          latestRunCompletedAt:
-            row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
+          usageLimitResetAt,
+          latestRunId: runId,
+          latestRunCompletedAt,
           updatedAt: thread.updatedAt,
           archivedAt: thread.archivedAt,
           settledOverride: thread.settledOverride,

@@ -36,7 +36,9 @@ it.effect("pushes a blocked exit through Bark every round until Bark accepts it"
         yield* Deferred.make<void>(),
       ] as const;
       let finished = 0;
-      guard.tick.mockImplementation(async () => {
+      const tickArgs: Array<ReadonlyArray<unknown>> = [];
+      guard.tick.mockImplementation(async (...args: unknown[]) => {
+        tickArgs.push(args);
         const round = rounds[finished++];
         if (round) Deferred.doneUnsafe(round, Effect.void);
       });
@@ -83,6 +85,18 @@ it.effect("pushes a blocked exit through Bark every round until Bark accepts it"
       yield* Deferred.await(rounds[2]);
       expect(pushes).toHaveLength(2);
       expect(delivered).toHaveBeenCalledTimes(1);
+      // Scheduler injects unified BarkPushService sender into warm tick.
+      const options = tickArgs[0]?.[1] as {
+        readonly sendBark?: (notification: BarkPushService.BarkNotification) => Promise<{
+          readonly ok: boolean;
+        }>;
+      };
+      expect(typeof options?.sendBark).toBe("function");
+      const viaTick = yield* Effect.promise(() =>
+        options!.sendBark!({ title: "额度测试", body: "剩余 10%", url: "glimmer://" }),
+      );
+      expect(viaTick.ok).toBe(true);
+      expect(pushes).toHaveLength(3);
     }),
   ),
 );

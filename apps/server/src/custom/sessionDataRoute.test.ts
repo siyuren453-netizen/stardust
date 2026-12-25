@@ -1,3 +1,5 @@
+import * as Stream from "effect/Stream";
+import { DatabaseStorage } from "../persistence/DatabaseStorage.ts";
 // @effect-diagnostics nodeBuiltinImport:off - real temp directory and symlink/mtime fixtures.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -8,6 +10,7 @@ import {
   AuthOrchestrationReadScope,
   AuthSessionId,
   DEFAULT_SERVER_SETTINGS,
+  DatabaseReclaimError,
   ThreadId,
   type AuthEnvironmentScope,
   type OrchestrationV2ServerCommand,
@@ -37,6 +40,7 @@ import {
   SESSION_DATA_COMPACT_DB_PATH,
   SESSION_DATA_DELETE_THREADS_PATH,
   SESSION_DATA_OVERVIEW_PATH,
+  SESSION_DATA_REQUEST_RECLAIM_PATH,
   cleanProviderSessionData,
   layerSessionDataRoute,
   sessionDataCutoff,
@@ -318,6 +322,8 @@ describe("cleanProviderSessionData safety guards", () => {
                   ${nowIso}, ${nowIso}, ${nowIso}, '{}'
                 )
               `;
+              yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+                VALUES ('kept','thread-keep','user',0,${nowIso},${nowIso},${JSON.stringify({ attachments: [{ id: NodePath.parse(keptAttachment).name }] })})`;
               yield* sql`
                 INSERT INTO orchestration_v2_projection_provider_sessions (
                   provider_session_id, thread_id, provider, status, updated_at, payload_json
@@ -420,6 +426,7 @@ describe("Session Data HTTP routes", () => {
     options: {
       readonly auth?: "unauthenticated" | "read-only" | "operate";
       readonly settings?: ServerSettings;
+      readonly requestReclaim?: Effect.Effect<void, DatabaseReclaimError>;
       readonly onDispatch?: (
         command: OrchestrationV2ServerCommand,
         sql: SqlClient.SqlClient,
@@ -484,6 +491,11 @@ describe("Session Data HTTP routes", () => {
           sessionManagerLayer,
           orchestratorLayer,
           storageCleanupLayer,
+          Layer.succeed(DatabaseStorage, {
+            requestReclaim: options.requestReclaim ?? Effect.void,
+            reclaim: Effect.void,
+            status: Stream.empty,
+          }),
         );
         const routeLayer = layerSessionDataRoute.pipe(
           Layer.provide(dbLayer),
@@ -1376,6 +1388,186 @@ describe("Session Data HTTP routes", () => {
             });
           }),
           Effect.promise(() => harness.fixture.cleanup()),
+        );
+      }),
+  );
+
+  it.live(
+    "protects fork-visible source attachments and 6h recent uploads, exposes breakdown/heavyDataDir/reclaimScheduled, and handles request-reclaim",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeRouteHarness();
+        const now = yield* Clock.currentTimeMillis;
+        const oldIso = isoAt(now - 10 * DAY_MS);
+        const recentIso = isoAt(now - HOUR_MS);
+        const oldMs = now - 10 * DAY_MS;
+        const recentMs = now - 2 * HOUR_MS;
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            const keptByForkId = "thread-parent-11111111-1111-4111-8111-111111111111";
+            const afterForkId = "thread-parent-22222222-2222-4222-8222-222222222222";
+            const recentUnrefId = "thread-fork-33333333-3333-4333-8333-333333333333";
+            const oldUnrefId = "thread-fork-44444444-4444-4444-8444-444444444444";
+
+            const keptByForkPath = NodePath.join(
+              harness.fixture.config.attachmentsDir,
+              `${keptByForkId}.png`,
+            );
+            const afterForkPath = NodePath.join(
+              harness.fixture.config.attachmentsDir,
+              `${afterForkId}.png`,
+            );
+            const recentUnrefPath = NodePath.join(
+              harness.fixture.config.attachmentsDir,
+              `${recentUnrefId}.png`,
+            );
+            const oldUnrefPath = NodePath.join(
+              harness.fixture.config.attachmentsDir,
+              `${oldUnrefId}.png`,
+            );
+
+            yield* Effect.promise(async () => {
+              await createFileWithMtime(keptByForkPath, "fork-visible", oldMs);
+              await createFileWithMtime(afterForkPath, "post-fork-orphan", oldMs);
+              await createFileWithMtime(recentUnrefPath, "recent-6h", recentMs);
+              await createFileWithMtime(oldUnrefPath, "old-unref", oldMs);
+            });
+
+            yield* harness.seed((sql) =>
+              Effect.gen(function* () {
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_threads (
+                    thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                    created_at, updated_at, deleted_at, payload_json
+                  ) VALUES (
+                    'thread-parent', 'proj-1', 'Deleted Source', 'codex', 'full-access', 'default',
+                    ${oldIso}, ${oldIso}, ${oldIso}, '{}'
+                  ), (
+                    'thread-fork', 'proj-1', 'Live Fork', 'codex', 'full-access', 'default',
+                    ${oldIso}, ${recentIso}, NULL,
+                    ${JSON.stringify({
+                      forkedFrom: { type: "run", threadId: "thread-parent", runId: "run-1" },
+                    })}
+                  )
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_runs (
+                    run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+                  ) VALUES
+                    ('run-1', 'thread-parent', 1, 'codex', 'completed', ${oldIso}, '{}'),
+                    ('run-2', 'thread-parent', 2, 'codex', 'completed', ${oldIso}, '{}')
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_context_transfers (
+                    context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at, payload_json
+                  ) VALUES (
+                    'xfer-1', 'thread-parent', 'thread-fork', 'fork', 'completed', ${oldIso}, '{}'
+                  )
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_messages (
+                    message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json
+                  ) VALUES
+                    ('m-1', 'thread-parent', 'run-1', 'user', 0, ${oldIso}, ${oldIso},
+                      ${JSON.stringify({ attachments: [{ id: keptByForkId }] })}),
+                    ('m-2', 'thread-parent', 'run-2', 'user', 0, ${oldIso}, ${oldIso},
+                      ${JSON.stringify({ attachments: [{ id: afterForkId }] })})
+                `;
+              }),
+            );
+
+            yield* Effect.promise(async () => {
+              const { handler, dispose } = harness.startHandler();
+              try {
+                const overviewRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_OVERVIEW_PATH}`),
+                );
+                expect(overviewRes.status).toBe(200);
+                const overview = (await overviewRes.json()) as {
+                  readonly heavyDataDir?: {
+                    readonly configuredPath: string | null;
+                    readonly activePath: string | null;
+                    readonly mounted: boolean;
+                    readonly warning: string | null;
+                  };
+                  readonly reclaimScheduled?: boolean;
+                  readonly database: {
+                    readonly breakdown?: {
+                      readonly turnItemsBytes: number;
+                      readonly nodesBytes: number;
+                      readonly eventsBytes: number;
+                      readonly legacyEventsBytes: number;
+                      readonly messagesBytes: number;
+                      readonly indexesBytes: number;
+                      readonly freelistBytes: number;
+                    };
+                  };
+                };
+                expect(overview.heavyDataDir).toEqual({
+                  configuredPath: null,
+                  activePath: harness.fixture.stateDir,
+                  mounted: false,
+                  warning: null,
+                });
+                expect(overview.reclaimScheduled).toBe(false);
+                if (overview.database.breakdown) {
+                  expect(typeof overview.database.breakdown.turnItemsBytes).toBe("number");
+                  expect(typeof overview.database.breakdown.nodesBytes).toBe("number");
+                  expect(typeof overview.database.breakdown.indexesBytes).toBe("number");
+                }
+
+                const cleanRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_CLEAN_PROVIDER_PATH}`, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ bucketIds: ["orphan-attachments"], olderThanDays: 0 }),
+                  }),
+                );
+                expect(cleanRes.status).toBe(200);
+                expect(await exists(keptByForkPath)).toBe(true);
+                expect(await exists(recentUnrefPath)).toBe(true);
+                expect(await exists(afterForkPath)).toBe(false);
+                expect(await exists(oldUnrefPath)).toBe(false);
+
+                const reclaimRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_REQUEST_RECLAIM_PATH}`, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: "{}",
+                  }),
+                );
+                expect(reclaimRes.status).toBe(200);
+                expect(await reclaimRes.json()).toEqual({ ok: true, scheduled: true });
+              } finally {
+                await dispose();
+              }
+            });
+          }),
+          Effect.promise(() => harness.fixture.cleanup()),
+        );
+
+        const conflictHarness = yield* makeRouteHarness({
+          requestReclaim: Effect.fail(new DatabaseReclaimError({ reason: "已有缩容任务待执行。" })),
+        });
+        yield* Effect.ensuring(
+          Effect.promise(async () => {
+            const { handler, dispose } = conflictHarness.startHandler();
+            try {
+              const res = await handler(
+                new Request(`http://127.0.0.1:3773${SESSION_DATA_REQUEST_RECLAIM_PATH}`, {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: "{}",
+                }),
+              );
+              expect(res.status).toBe(409);
+              expect(await res.json()).toEqual({ error: "已有缩容任务待执行。" });
+            } finally {
+              await dispose();
+            }
+          }),
+          Effect.promise(() => conflictHarness.fixture.cleanup()),
         );
       }),
   );

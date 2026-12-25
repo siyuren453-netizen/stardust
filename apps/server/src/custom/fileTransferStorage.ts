@@ -500,6 +500,7 @@ export function createFileTransferStreamUpload({
   requireIndex,
   filesDirResolved,
   maxFileBytes,
+  checkQuota,
   activePartFiles,
   renameImpl,
   renameRetryDelaysMs,
@@ -509,6 +510,7 @@ export function createFileTransferStreamUpload({
   readonly requireIndex: Effect.Effect<void, FileTransferStorageError>;
   readonly filesDirResolved: string;
   readonly maxFileBytes: number;
+  readonly checkQuota: (incomingBytes: number) => Effect.Effect<void, FileTransferTooLargeError>;
   readonly activePartFiles: Set<string>;
   readonly renameImpl: NonNullable<FileTransferRuntimeOptions["renameImpl"]>;
   readonly renameRetryDelaysMs: ReadonlyArray<number>;
@@ -532,6 +534,13 @@ export function createFileTransferStreamUpload({
         message: `文件大小超过上限（最大 ${formatByteLimitLabel(maxFileBytes)}）。`,
         maxBytes: maxFileBytes,
       });
+    }
+    if (
+      typeof input.expectedBytes === "number" &&
+      Number.isFinite(input.expectedBytes) &&
+      input.expectedBytes > 0
+    ) {
+      yield* checkQuota(input.expectedBytes);
     }
 
     const id = NodeCrypto.randomUUID();
@@ -603,8 +612,14 @@ export function createFileTransferStreamUpload({
                   }),
                 );
               }
-              writtenBytes = nextTotal;
-              return writeChunkWithBackpressure(writeStream, chunk);
+              return checkQuota(nextTotal).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => {
+                    writtenBytes = nextTotal;
+                    return writeChunkWithBackpressure(writeStream, chunk);
+                  }),
+                ),
+              );
             },
           );
           yield* finishWriteStream(writeStream);

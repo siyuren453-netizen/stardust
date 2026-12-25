@@ -12,7 +12,9 @@ import {
 import { View } from "react-native";
 import Animated from "react-native-reanimated";
 
+import { useGT } from "gt-react-native";
 import { AppText as Text } from "../../../components/ui/AppText";
+import { Button } from "../../../components/ui/Button";
 import type { ThreadFeedEntry } from "../../../lib/threadActivity";
 import { NativeScrollViewMarker } from "../../../native/NativeScrollViewMarker";
 import type { PerfProbe } from "../../development/perf-probe-hooks";
@@ -136,7 +138,10 @@ export function ThreadFeedPlaceholder(props: {
   readonly horizontalPadding: number;
   readonly title: string;
   readonly topInset: number;
+  readonly onReconnect?: (() => void) | undefined;
+  readonly reconnectLabel?: string | undefined;
 }) {
+  const gt = useGT();
   return (
     <View
       style={{
@@ -154,6 +159,17 @@ export function ThreadFeedPlaceholder(props: {
         <Text className="text-center text-sm leading-normal text-foreground-secondary">
           {props.detail}
         </Text>
+        {props.onReconnect ? (
+          <View className="mt-2">
+            <Button
+              label={props.reconnectLabel ?? gt("Reconnect now")}
+              icon="arrow.clockwise"
+              tone="primary"
+              size="compact"
+              onPress={props.onReconnect}
+            />
+          </View>
+        ) : null}
       </View>
     </View>
   );

@@ -1,5 +1,3 @@
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
-
 import { Image } from "expo-image";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -29,6 +27,7 @@ export function DownloadedImagePreviewModal(props: {
   readonly onClose: () => void;
   readonly onOpenOrShare: (file: DownloadedMobileFile) => void;
 }) {
+  const gt = useGT();
   const insets = useSafeAreaInsets();
   const file = props.file;
   if (file === null) return null;
@@ -61,7 +60,7 @@ export function DownloadedImagePreviewModal(props: {
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="关闭图片预览"
+            accessibilityLabel={gt("Close image preview")}
             onPress={props.onClose}
             hitSlop={10}
             className="h-11 w-11 items-center justify-center rounded-full bg-white/15 active:opacity-70"
@@ -85,7 +84,7 @@ export function DownloadedImagePreviewModal(props: {
           <View className="flex-row flex-wrap items-center justify-center gap-3 px-4 pt-3">
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`打开或分享 ${file.name}`}
+              accessibilityLabel={gt("Open or share {name}", { name: file.name })}
               disabled={props.opening}
               onPress={() => props.onOpenOrShare(file)}
               className="flex-row items-center gap-2 rounded-full bg-white px-5 py-2.5 active:opacity-80"
@@ -96,7 +95,7 @@ export function DownloadedImagePreviewModal(props: {
                 <SymbolView name="square.and.arrow.up" size={15} tintColor="#111111" />
               )}
               <AppText textRole="footnote" className="font-t3-semibold text-black">
-                {props.opening ? "打开中…" : "打开 / 分享"}
+                {props.opening ? gt("Opening…") : gt("Open / Share")}
               </AppText>
             </Pressable>
           </View>
@@ -113,6 +112,7 @@ export function TextContentPreviewModal(props: {
   readonly onClose: () => void;
   readonly onCopy: (item: TextPreviewPayload) => void;
 }) {
+  const gt = useGT();
   const insets = useSafeAreaInsets();
   const [revealedItemId, setRevealedItemId] = useState<string | null>(null);
   const item = props.item;
@@ -172,7 +172,7 @@ export function TextContentPreviewModal(props: {
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="关闭文字预览"
+            accessibilityLabel={gt("Close text preview")}
             onPress={props.onClose}
             hitSlop={10}
             className={cn(
@@ -222,7 +222,7 @@ export function TextContentPreviewModal(props: {
             {sensitive ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={revealed ? "隐藏原文" : "显示原文"}
+                accessibilityLabel={revealed ? gt("Hide original text") : gt("Show original text")}
                 onPress={() => setRevealedItemId(revealed ? null : item.id)}
                 className={cn(
                   "mr-auto min-h-11 flex-row items-center gap-1.5 rounded-full px-3.5 py-2 active:opacity-75",
@@ -241,13 +241,13 @@ export function TextContentPreviewModal(props: {
                   className={cn("font-t3-medium", !tokens && "text-foreground")}
                   style={tokens ? { color: tokens.t1 } : undefined}
                 >
-                  {revealed ? "隐藏原文" : "显示原文"}
+                  {revealed ? gt("Hide original text") : gt("Show original text")}
                 </AppText>
               </Pressable>
             ) : null}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={props.copied ? "已复制全文" : "复制全文"}
+              accessibilityLabel={props.copied ? gt("Copied full text") : gt("Copy full text")}
               onPress={() => props.onCopy(item)}
               className={cn(
                 "flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-80",
@@ -279,7 +279,7 @@ export function TextContentPreviewModal(props: {
                   tokens ? { color: props.copied ? tokens.lampText : tokens.invInk } : undefined
                 }
               >
-                {props.copied ? "已复制" : "复制全文"}
+                {props.copied ? gt("Copied") : gt("Copy full text")}
               </AppText>
             </Pressable>
           </View>
@@ -296,6 +296,7 @@ export function ActiveTransferProgressCard(props: {
   readonly surface: SurfacePalette;
   readonly onCancel: () => void;
 }) {
+  const gt = useGT();
   const transferManager = useFileTransferManagerSnapshotForHost(props.hostKey);
   const activeTransfer = transferManager.activeTask;
   if (!activeTransfer) {
@@ -333,15 +334,18 @@ export function ActiveTransferProgressCard(props: {
             className={cn("min-w-0 flex-1 font-t3-semibold", !tokens && "text-foreground")}
             style={tokens ? { color: tokens.t1 } : undefined}
           >
-            {activeTransfer.direction === "upload" ? "正在上传" : "正在下载"}
+            {activeTransfer.direction === "upload" ? gt("Uploading") : gt("Downloading")}
             {activeTransfer.batchIndex !== undefined && activeTransfer.batchTotal !== undefined
               ? ` (${activeTransfer.batchIndex}/${activeTransfer.batchTotal})`
+              : ""}
+            {transferManager.queuedCount > 0
+              ? ` · ${gt("{count} queued", { count: transferManager.queuedCount })}`
               : ""}
           </AppText>
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="取消当前传输"
+          accessibilityLabel={gt("Cancel current transfer")}
           onPress={props.onCancel}
           hitSlop={8}
           className={cn(
@@ -355,7 +359,7 @@ export function ActiveTransferProgressCard(props: {
             className={cn("font-t3-medium", !tokens && "text-danger-foreground")}
             style={tokens ? { color: tokens.bad } : undefined}
           >
-            取消
+            {gt("Cancel")}
           </AppText>
         </Pressable>
       </View>
@@ -407,7 +411,7 @@ export function ActiveTransferProgressCard(props: {
           className={cn("font-t3-semibold tabular-nums", !tokens && "text-primary-text")}
           style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.lampText }] : undefined}
         >
-          {progressPercent !== null ? `${progressPercent}%` : "传输中…"}
+          {progressPercent !== null ? `${progressPercent}%` : gt("Transferring…")}
         </AppText>
       </View>
     </View>
@@ -448,13 +452,13 @@ export function TransferListPaginationFooter(props: {
             className={cn("tabular-nums", !tokens && "text-foreground-muted")}
             style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }] : undefined}
           >
-            正在加载更多…
+            {gt("Loading more…")}
           </AppText>
         </View>
       ) : (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={props.error ? gt("Retry") : "加载更多文件"}
+          accessibilityLabel={props.error ? gt("Retry") : gt("Load more files")}
           onPress={props.onLoadMore}
           className={cn(
             "flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-75",
@@ -477,14 +481,14 @@ export function TransferListPaginationFooter(props: {
             className={cn("font-t3-medium tabular-nums", !tokens && "text-primary-text")}
             style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t1 }] : undefined}
           >
-            {props.error ? (
-              gt("Retry")
-            ) : (
-              <>
-                加载更多（已显示 {props.visibleCount}
-                {props.totalCount > props.visibleCount ? ` / ${props.totalCount}` : ""}）
-              </>
-            )}
+            {props.error
+              ? gt("Retry")
+              : props.totalCount > props.visibleCount
+                ? gt("Load more ({visible} / {total})", {
+                    visible: props.visibleCount,
+                    total: props.totalCount,
+                  })
+                : gt("Load more ({visible})", { visible: props.visibleCount })}
           </AppText>
         </Pressable>
       )}

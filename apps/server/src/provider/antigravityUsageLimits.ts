@@ -638,7 +638,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         {
           capacity: 1,
           timeToLive: (exit) =>
-            Exit.isSuccess(exit) ? Duration.seconds(120) : Duration.seconds(60),
+            Exit.isSuccess(exit) ? Duration.seconds(300) : Duration.seconds(60),
         },
       )
     : undefined;

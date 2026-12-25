@@ -35,6 +35,7 @@ export type SessionDataConfig = Pick<
 
 export interface FileProtection {
   readonly nativeIds: ReadonlyArray<string>;
+  readonly attachmentIds: ReadonlySet<string>;
   readonly attachmentSegments: ReadonlySet<string>;
 }
 
@@ -111,10 +112,11 @@ async function mapConcurrent<T, R>(
   return out;
 }
 
-export async function bucketRoots(config: SessionDataConfig) {
+export async function bucketRoots(config: SessionDataConfig, heavyDir = config.stateDir) {
   const stateDir = await NodeFSP.realpath(config.stateDir).catch(() =>
     NodePath.resolve(config.stateDir),
   );
+  const heavy = heavyDir === config.stateDir ? stateDir : heavyDir;
   const local = (target: string) =>
     NodePath.join(stateDir, NodePath.relative(config.stateDir, target));
   const roots: Record<SessionDataBucketId, string[]> = {
@@ -124,13 +126,14 @@ export async function bucketRoots(config: SessionDataConfig) {
     "codex-cache": [],
     attachments: [local(config.attachmentsDir)],
     logs: [local(config.logsDir)],
-    "file-transfer": [NodePath.join(stateDir, "file-transfer")],
+    "file-transfer": [NodePath.join(heavy, "file-transfer")],
   };
   const managed = async (target: string) =>
-    isInside(target, stateDir) && (await checkedStat(target))?.isDirectory()
+    (isInside(target, stateDir) || isInside(target, heavy)) &&
+    (await checkedStat(target))?.isDirectory()
       ? await readDirNames(target)
       : [];
-  const antigravity = NodePath.join(stateDir, "providers", "antigravity");
+  const antigravity = NodePath.join(heavy, "providers", "antigravity");
   for (const name of await managed(antigravity)) {
     if (sessionDataProtectedName(name)) continue;
     const acp = NodePath.join(antigravity, name, "antigravity-acp");
@@ -139,7 +142,7 @@ export async function bucketRoots(config: SessionDataConfig) {
     roots["antigravity-tmp"].push(NodePath.join(acp, "tmp"));
     roots.logs.push(NodePath.join(acp, "log"));
   }
-  const tmp = NodePath.join(stateDir, "antigravity-tmp");
+  const tmp = NodePath.join(heavy, "antigravity-tmp");
   for (const name of await managed(tmp)) {
     if (!sessionDataProtectedName(name)) roots["antigravity-tmp"].push(NodePath.join(tmp, name));
   }
@@ -156,7 +159,7 @@ export async function bucketRoots(config: SessionDataConfig) {
     if (!sessionDataProtectedName(name))
       roots["codex-cache"].push(NodePath.join(codexAccounts, name));
   }
-  return { stateDir, roots, codexAccounts };
+  return { stateDir, heavy, roots, codexAccounts };
 }
 
 function isLivePidLog(name: string): boolean {
@@ -193,10 +196,13 @@ export function fileCanBeCleaned(
   }
   if (id === "attachments") {
     // Only files with a recognizable ownership marker, never pending/staging uploads.
-    const segment = parseThreadSegmentFromAttachmentId(
-      name.replace(/(?:\.[^.]+)?\.txt$|\.[^.]+$/i, ""),
+    const attachmentId = name.replace(/(?:\.[^.]+)?\.txt$|\.[^.]+$/i, "");
+    const segment = parseThreadSegmentFromAttachmentId(attachmentId);
+    return (
+      segment !== null &&
+      segment !== "pending" &&
+      !protection.attachmentIds.has(attachmentId.toLowerCase())
     );
-    return segment !== null && segment !== "pending" && !protection.attachmentSegments.has(segment);
   }
   return !protection.nativeIds.some((nativeId) => relative.toLowerCase().includes(nativeId));
 }
@@ -219,9 +225,10 @@ export async function* scanBucket(
   let remaining = MAX_NODES;
   const atomic = id.startsWith("antigravity-") || id === "codex-cache";
   for (const root of layout.roots[id]) {
+    const base = isInside(root, layout.heavy) ? layout.heavy : layout.stateDir;
     if (
-      !isInside(root, layout.stateDir) ||
-      NodePath.relative(layout.stateDir, root)
+      !isInside(root, base) ||
+      NodePath.relative(base, root)
         .split(NodePath.sep)
         .some((part) => sessionDataProtectedName(part) && id !== "file-transfer")
     ) {

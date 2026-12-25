@@ -200,6 +200,16 @@ describe("UsageLimitsPooled next refill", () => {
       await userEvent.click(accountsToggle);
       await expect.element(screen.getByText("3456172159")).toBeVisible();
       await expect.element(screen.getByText("91.hoodies")).toBeVisible();
+      const accountTracks = [
+        ...screen.container.querySelectorAll<HTMLElement>(".quota-account-track"),
+      ];
+      expect(accountTracks.length).toBeGreaterThanOrEqual(2);
+      for (const track of accountTracks) {
+        const paceTick = track.querySelector<HTMLElement>("[data-usage-pace]");
+        expect(paceTick).not.toBeNull();
+        expect(Number(paceTick?.getAttribute("data-usage-pace"))).toBeGreaterThan(0);
+        expect(Number(paceTick?.getAttribute("data-usage-pace"))).toBeLessThan(100);
+      }
       await userEvent.click(screen.getByRole("button", { name: "Hide 2 accounts", exact: true }));
       await expect.element(screen.getByText("3456172159")).not.toBeInTheDocument();
 

@@ -527,11 +527,87 @@ const make = Effect.gen(function* () {
 
   const byId = new Map<string, HomeRecord>();
   const byThreadId = new Map<string, HomeRecord>();
+  const summaryCache = new Map<string, BotHomeSummary>();
+  const snapshotCache = new Map<string, BotHomeSnapshot>();
+  const contextCache = new Map<string, BotHomeContext>();
+  const runsCache = new Map<string, readonly BotBackgroundRunRecord[]>();
   let loading: Promise<string> | undefined;
+
+  const summaryFromSnapshot = (snap: BotHomeSnapshot): BotHomeSummary => ({
+    id: snap.id,
+    threadId: snap.threadId,
+    slug: snap.slug,
+    name: snap.name,
+    avatar: snap.avatar,
+    templateId: snap.templateId,
+    createdAt: snap.createdAt,
+    updatedAt: snap.updatedAt,
+    description: snap.description,
+    needsYouCount: snap.needsYouCount,
+    itemCounts: { ...snap.itemCounts },
+  });
+
+  const contextFromSnapshot = (snap: BotHomeSnapshot): BotHomeContext => ({
+    homeDir: snap.homeDir,
+    soul: snap.soul,
+    memory: snap.memory,
+    skills: snap.skills.slice(0, 50).map(({ name }) => ({ name })),
+  });
+
+  const cacheSnapshot = (snap: BotHomeSnapshot): BotHomeSnapshot => {
+    snapshotCache.set(snap.id, snap);
+    summaryCache.set(snap.id, summaryFromSnapshot(snap));
+    contextCache.set(snap.id, contextFromSnapshot(snap));
+    return snap;
+  };
+
+  const evictCache = (id: string) => {
+    summaryCache.delete(id);
+    snapshotCache.delete(id);
+    contextCache.delete(id);
+    runsCache.delete(id);
+  };
+
+  const readCachedSummary = async (record: HomeRecord): Promise<BotHomeSummary> => {
+    const cached = summaryCache.get(record.meta.id);
+    if (cached) return cached;
+    const { soul: _soul, items: _items, ...info } = await summary(await checked(record));
+    summaryCache.set(record.meta.id, info);
+    return info;
+  };
+
+  const readCachedSnapshot = async (record: HomeRecord): Promise<BotHomeSnapshot> => {
+    const cached = snapshotCache.get(record.meta.id);
+    if (cached) return cached;
+    return cacheSnapshot(await snapshot(await checked(record)));
+  };
+
+  const readCachedContext = async (record: HomeRecord): Promise<BotHomeContext> => {
+    const cached = contextCache.get(record.meta.id);
+    if (cached) return cached;
+    const snap = snapshotCache.get(record.meta.id);
+    if (snap) {
+      const derived = contextFromSnapshot(snap);
+      contextCache.set(record.meta.id, derived);
+      return derived;
+    }
+    const ctx = await botContext(await checked(record));
+    contextCache.set(record.meta.id, ctx);
+    return ctx;
+  };
+
+  const readCachedRuns = async (record: HomeRecord): Promise<readonly BotBackgroundRunRecord[]> => {
+    const cached = runsCache.get(record.meta.id);
+    if (cached) return cached;
+    const loaded = await readBotRuns(record.home);
+    runsCache.set(record.meta.id, loaded);
+    return loaded;
+  };
 
   const removeFromIndex = (record: HomeRecord) => {
     byId.delete(record.meta.id);
     if (record.meta.threadId !== null) byThreadId.delete(record.meta.threadId);
+    evictCache(record.meta.id);
   };
 
   const index = (record: HomeRecord) => {
@@ -678,26 +754,29 @@ const make = Effect.gen(function* () {
     }
     const record = { home, meta };
     index(record);
+    const snap = cacheSnapshot(await snapshot(record));
     publish(id, "home");
-    return record;
+    return { record, snapshot: snap };
   }
 
   const forThread = (threadId: string, assistant?: AssistantSeed) =>
     read(() => byThreadId.get(threadId)).pipe(
       Effect.flatMap((found) => {
-        if (found) return read(() => checked(found));
+        if (found) return Effect.succeed(found);
         if (!assistant) return Effect.succeed(null);
         return run(async (root, now) => {
           const existing = byThreadId.get(threadId);
-          if (existing) return checked(existing);
+          if (existing) return existing;
           if (await fileInfo(await ownPath(root, marker(threadId)))) return null;
-          return save(
-            root,
-            now,
-            NodeCrypto.randomUUID(),
-            { name: assistant.name, threadId },
-            { soul: assistantSoul(assistant) },
-          );
+          return (
+            await save(
+              root,
+              now,
+              NodeCrypto.randomUUID(),
+              { name: assistant.name, threadId },
+              { soul: assistantSoul(assistant) },
+            )
+          ).record;
         });
       }),
     );
@@ -715,7 +794,7 @@ const make = Effect.gen(function* () {
       const known = [...byId.values()];
       const record = await find(id);
       const edits = await plan(record, known, now);
-      if (edits.length === 0) return snapshot(record);
+      if (edits.length === 0) return readCachedSnapshot(record);
       const meta = {
         ...record.meta,
         updatedAt: now,
@@ -724,8 +803,9 @@ const make = Effect.gen(function* () {
       await applyEdits(record.home, [...edits, file("bot.json", json(meta))]);
       const updated = { home: record.home, meta };
       index(updated);
+      const snap = cacheSnapshot(await snapshot(updated));
       publish(id, kind);
-      return snapshot(updated);
+      return snap;
     });
 
   const editItems = (
@@ -751,31 +831,39 @@ const make = Effect.gen(function* () {
         Promise.all(
           [...byId.values()]
             .sort((a, b) => (a.meta.slug === b.meta.slug ? 0 : a.meta.slug < b.meta.slug ? -1 : 1))
-            .map(async (record) => {
-              const { soul: _soul, items: _items, ...info } = await summary(await checked(record));
-              return info;
-            }),
+            .map((record) => readCachedSummary(record)),
         ),
       ),
     ),
-    get: Effect.fn("BotHomeService.get")((id) => read(async () => snapshot(await find(id)))),
+    get: Effect.fn("BotHomeService.get")((id) =>
+      read(async () => {
+        requireId(id);
+        const record = byId.get(id);
+        if (!record) throw missing("找不到这个助手。");
+        return readCachedSnapshot(record);
+      }),
+    ),
     byThread: Effect.fn("BotHomeService.byThread")((threadId, assistant) =>
       forThread(threadId, assistant).pipe(
-        Effect.flatMap((found) => (found ? read(() => snapshot(found)) : Effect.succeed(null))),
+        Effect.flatMap((found) =>
+          found ? read(() => readCachedSnapshot(found)) : Effect.succeed(null),
+        ),
       ),
     ),
     contextByThread: Effect.fn("BotHomeService.contextByThread")((threadId, assistant) =>
       forThread(threadId, assistant).pipe(
-        Effect.flatMap((found) => (found ? read(() => botContext(found)) : Effect.succeed(null))),
+        Effect.flatMap((found) =>
+          found ? read(() => readCachedContext(found)) : Effect.succeed(null),
+        ),
       ),
     ),
     create: Effect.fn("BotHomeService.create")((input, seed) =>
-      run(async (root, now) =>
-        snapshot(await save(root, now, NodeCrypto.randomUUID(), input, seed)),
+      run(
+        async (root, now) => (await save(root, now, NodeCrypto.randomUUID(), input, seed)).snapshot,
       ),
     ),
     upsert: Effect.fn("BotHomeService.upsert")((id, input) =>
-      run(async (root, now) => snapshot(await save(root, now, id, input))),
+      run(async (root, now) => (await save(root, now, id, input)).snapshot),
     ),
     remove: Effect.fn("BotHomeService.remove")((id) =>
       run(async (root) => {
@@ -871,51 +959,54 @@ const make = Effect.gen(function* () {
     subscribe: Effect.map(PubSub.subscribe(changes), Stream.fromSubscription),
     listRuns: Effect.fn("BotHomeService.listRuns")((id, offset = 0, limit = BOT_RUN_LIMIT) =>
       read(async () => {
-        const { home, meta } = await find(id);
-        return botRunPage(await readBotRuns(home), meta.threadId, offset, limit);
+        requireId(id);
+        const record = byId.get(id);
+        if (!record) throw missing("找不到这个助手。");
+        return botRunPage(await readCachedRuns(record), record.meta.threadId, offset, limit);
       }),
     ),
     recordRunStart: Effect.fn("BotHomeService.recordRunStart")((id, input) =>
       run(async (_root, now) => {
         if (!input.title.trim()) throw invalid("请填写运行标题。");
-        const { home } = await find(id);
-        const existing = await readBotRuns(home);
+        const record = await find(id);
+        const existing = await readCachedRuns(record);
         const previous = existing.find((entry) => entry.id === input.id);
         if (previous) return previous;
         const entry = startBotRun(id, input, now);
         const next = [entry, ...existing]
           .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
           .slice(0, BOT_RUN_LIMIT);
-        await writeBotRuns(home, next);
+        await writeBotRuns(record.home, next);
+        runsCache.set(id, next);
         publish(id, "runs");
         return entry;
       }),
     ),
     recordRunFinish: Effect.fn("BotHomeService.recordRunFinish")((id, runId, input) =>
       run(async (_root, now) => {
-        const { home } = await find(id);
-        const existing = await readBotRuns(home);
+        const record = await find(id);
+        const existing = await readCachedRuns(record);
         const previous = existing.find((entry) => entry.id === runId);
         if (!previous || previous.status !== "running") return previous ?? null;
         const entry = finishBotRun(previous, input, now);
-        await writeBotRuns(
-          home,
-          existing.map((record) => (record.id === runId ? entry : record)),
-        );
+        const next = existing.map((item) => (item.id === runId ? entry : item));
+        await writeBotRuns(record.home, next);
+        runsCache.set(id, next);
         publish(id, "runs");
         return entry;
       }),
     ),
     clearOldRuns: Effect.fn("BotHomeService.clearOldRuns")((id, before) =>
       run(async (_root) => {
-        const { home } = await find(id);
-        const existing = await readBotRuns(home);
+        const record = await find(id);
+        const existing = await readCachedRuns(record);
         const kept = existing.filter(
           (entry) =>
             entry.finishedAt === null || !(Date.parse(entry.finishedAt) < Date.parse(before)),
         );
         if (kept.length !== existing.length) {
-          await writeBotRuns(home, kept);
+          await writeBotRuns(record.home, kept);
+          runsCache.set(id, kept);
           publish(id, "runs");
         }
         return existing.length - kept.length;

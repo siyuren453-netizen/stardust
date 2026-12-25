@@ -682,39 +682,6 @@ export function FileTransferHostView({
                     </SelectPopup>
                   </Select>
                 </div>
-
-                <div
-                  role="group"
-                  aria-label={t("Sort latest")}
-                  className="hidden @min-[900px]/transfer:inline-flex shrink-0 items-center gap-0.5 self-start rounded-rail-item bg-(--glimmer-seg) p-0.5 sm:self-auto"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={hostSort === "mtime"}
-                    onClick={() => handleHostSortChange("mtime")}
-                    className={cn(
-                      "h-6 cursor-pointer rounded-composer-control px-2.5 text-xs leading-6 font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      hostSort === "mtime"
-                        ? "bg-(--glimmer-seg-on) text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {t("Sort latest")}
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={hostSort === "name"}
-                    onClick={() => handleHostSortChange("name")}
-                    className={cn(
-                      "h-6 cursor-pointer rounded-composer-control px-2.5 text-xs leading-6 font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      hostSort === "name"
-                        ? "bg-(--glimmer-seg-on) text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {t("Sort name")}
-                  </button>
-                </div>
               </div>
 
               {/* Isolated active transfer queue bar */}

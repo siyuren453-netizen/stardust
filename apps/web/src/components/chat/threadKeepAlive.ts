@@ -5,6 +5,35 @@ import type { DraftId } from "../../composerDraftStore";
 import type { ThreadRouteTarget } from "../../threadRoutes";
 
 export const MAX_KEPT_ALIVE_TIMELINES = 3;
+export const IDLE_KEPT_ALIVE_TIMELINES = 1;
+export const MAX_KEEP_ALIVE_UTILITY_PAGES = 2;
+export const IDLE_KEEP_ALIVE_UTILITY_PAGES = 0;
+
+export function reconcileKeepAliveUtilityPages<T extends string>(
+  pages: readonly T[],
+  activePage: T | null,
+  maxPages: number = MAX_KEEP_ALIVE_UTILITY_PAGES,
+): readonly T[] {
+  const limit = Math.max(0, maxPages);
+  if (limit === 0) {
+    if (activePage === null) {
+      return pages.length === 0 ? pages : [];
+    }
+    if (pages.length === 1 && pages[0] === activePage) {
+      return pages;
+    }
+    return [activePage];
+  }
+  if (activePage === null) {
+    return pages.length <= limit ? pages : pages.slice(-limit);
+  }
+  if (pages[pages.length - 1] === activePage && pages.length <= limit) {
+    return pages;
+  }
+  const next = pages.filter((page) => page !== activePage);
+  next.push(activePage);
+  return next.slice(-limit);
+}
 
 export interface KeepAliveTimelineSlot {
   readonly threadKey: string;

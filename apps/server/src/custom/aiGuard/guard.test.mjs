@@ -774,3 +774,144 @@ test("同时被拦的出口合成一条提醒", async () => {
     "Codex 守卫：没有在运行",
   );
 });
+
+test("常规快照读取按 mtime 缓存 egress-state.json，避免重复读盘和冷启 Python", async (t) => {
+  const base = temp(t);
+  const now = 1800000000000;
+  const codexDir = join(base, "codex-ip-guard");
+  const claudeDir = join(base, "claude-ip-guard");
+  mkdirSync(codexDir, { recursive: true });
+  mkdirSync(claudeDir, { recursive: true });
+  writeFileSync(
+    join(codexDir, "egress-state.json"),
+    JSON.stringify({
+      updatedAt: now - 1000,
+      blockedConnections: 3,
+      slots: [
+        {
+          slotId: 1,
+          listenPort: 18901,
+          activeNode: "US-1",
+          currentIp: "203.0.113.1",
+          allowedIp: "203.0.113.1",
+          countryCode: "US",
+          guardMode: "fixed_ip",
+          ready: true,
+          standby: false,
+          activeConnections: 1,
+          blockedConnections: 0,
+          totalConnections: 5,
+          lastVerifiedAt: now - 500,
+          reason: "出口检查通过",
+        },
+      ],
+    }),
+  );
+  writeFileSync(
+    join(claudeDir, "egress-state.json"),
+    JSON.stringify({
+      updatedAt: now - 1000,
+      ready: true,
+      listenPort: 12451,
+      activeNode: "KR-1",
+      pinnedNode: "KR-1",
+      currentIp: "203.0.113.2",
+      guardMode: "fixed_ip",
+      activeConnections: 2,
+      blockedConnections: 1,
+      totalConnections: 10,
+      lastVerifiedAt: now - 500,
+      reason: "ok",
+    }),
+  );
+  writeFileSync(join(claudeDir, "allowed-ip.json"), JSON.stringify({ allowedIp: "203.0.113.2" }));
+
+  const readSpy = vi.spyOn(NodeFS.promises, "readFile");
+  t.onTestFinished(() => readSpy.mockRestore());
+
+  const firstCodex = await guardApi.readCachedSnapshot("codex", now, base);
+  NodeAssert.equal(firstCodex.online, true);
+  NodeAssert.equal(firstCodex.slots[0].ready, true);
+  NodeAssert.equal(firstCodex.slots[0].ip, "203.0.113.1");
+
+  const firstClaude = await guardApi.readCachedSnapshot("claude1", now, base);
+  NodeAssert.equal(firstClaude.online, true);
+  NodeAssert.equal(firstClaude.slots[0].allowed, "203.0.113.2");
+  NodeAssert.equal(firstClaude.slots[0].ready, true);
+
+  readSpy.mockClear();
+  const secondCodex = await guardApi.readCachedSnapshot("codex", now + 1000, base);
+  const secondClaude = await guardApi.readCachedSnapshot("claude1", now + 1000, base);
+  NodeAssert.deepEqual(secondCodex, firstCodex);
+  NodeAssert.deepEqual(secondClaude, firstClaude);
+  NodeAssert.equal(readSpy.mock.calls.length, 0);
+
+  // Stale state returns null so caller can fall back to CLI.
+  NodeAssert.equal(await guardApi.readCachedSnapshot("codex", now + 120000, base), null);
+});
+
+test("预热循环复用快照减少重复巡检，且额度告警优先走统一 BarkPushService", async (t) => {
+  const dir = temp(t);
+  const v = vault(dir);
+  v.configure({ daily: true, time: "06:00", notify: true, threshold: 20 });
+  const base = {
+    ...fixtureAccount,
+    provider: "codex",
+    ready: true,
+    port: 18901,
+    slot: { port: 18901, id: 1 },
+  };
+  const accounts = [1, 2, 3, 4].map((slotId) => ({
+    ...base,
+    id: `codex/acc-${slotId}`,
+    name: `acc-${slotId}`,
+    state: "冷号",
+    port: 18900 + slotId,
+    slot: { port: 18900 + slotId, id: slotId },
+    week: { used: slotId === 4 ? 90 : 10, resetsAt: null, resetSecs: null, stale: false },
+    ready: slotId !== 4,
+  }));
+  let inspectCalls = 0;
+  const warmed = [];
+  const barkSent = [];
+  const runner = engine(dir, dir, v, {
+    inspect: async () => {
+      inspectCalls += 1;
+      return { gateway: true, guards: [], accounts };
+    },
+    send: async (_, account) => {
+      warmed.push(account);
+      return { ok: true, status: 200 };
+    },
+  });
+  await runner.tick(new Date(2025, 5, 2, 6, 0), {
+    sendBark: async (notification) => {
+      barkSent.push(notification);
+      return { ok: true };
+    },
+  });
+  // 3 eligible cold accounts share one verification snapshot instead of calling inspect per account.
+  NodeAssert.deepEqual(warmed, ["acc-1", "acc-2", "acc-3"]);
+  NodeAssert.equal(inspectCalls, 2);
+  // Quota alert for acc-4 (even with ready=false) is delivered via unified BarkPushService.
+  NodeAssert.equal(barkSent.length, 1);
+  NodeAssert.equal(barkSent[0].title, "AI 守卫 · 额度提醒");
+  NodeAssert.ok(barkSent[0].body.includes("剩余 10%"));
+});
+
+test("导出加密备份超过 10 份时自动清理最旧备份并保留最新 10 份", async (t) => {
+  const dir = temp(t);
+  const service = createGuard(dir);
+  await service.run("saveLogin", { login: "backup-user@example.org", password: "secret-password" });
+  const exported = [];
+  for (let i = 0; i < 12; i += 1) {
+    const res = await service.run("export", { password: "backup-passphrase-123" });
+    exported.push(res.path);
+  }
+  const store = join(dir, "magpie-ai-guard");
+  const remaining = NodeFS.readdirSync(store).filter((name) => /^backup-.*\.json$/u.test(name));
+  NodeAssert.equal(remaining.length, 10);
+  NodeAssert.equal(NodeFS.existsSync(exported[0]), false);
+  NodeAssert.equal(NodeFS.existsSync(exported[1]), false);
+  NodeAssert.equal(NodeFS.existsSync(exported[11]), true);
+});

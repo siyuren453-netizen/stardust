@@ -20,10 +20,10 @@ import {
 import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
 import * as Network from "expo-network";
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AppText as Text } from "../components/ui/AppText";
+import { AppText as Text, AppTextInput } from "../components/ui/AppText";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
@@ -285,10 +285,27 @@ function Warm({ c, state, data }: Controls) {
 }
 function LoginVault({ c, data, state, computer }: Controls & { computer: string }) {
   const text = guardText(useLocale());
+  const gt = useGT();
   const t = useGlimmerDepthTokens();
   const { saved, available } = guardLogins(data);
   const [expanded, setExpanded] = useState(true);
   const [hiddenActions, setHiddenActions] = useState<string[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredSaved = normalizedQuery
+    ? saved.filter(({ entry, provider, title, hint }) =>
+        [title, hint, entry.label, entry.account, provider]
+          .filter(Boolean)
+          .some((field) => String(field).toLowerCase().includes(normalizedQuery)),
+      )
+    : saved;
+  const filteredAvailable = normalizedQuery
+    ? available.filter(({ account, title }) =>
+        [title, account.name, account.id, account.ref, account.provider]
+          .filter(Boolean)
+          .some((field) => String(field).toLowerCase().includes(normalizedQuery)),
+      )
+    : available;
   return (
     <>
       <View>
@@ -322,10 +339,48 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
             </Pressable>
           </Menu>
         </View>
+        {saved.length > 0 || available.length > 0 ? (
+          <View
+            style={{
+              ...row,
+              marginTop: 8,
+              minHeight: 40,
+              borderRadius: 12,
+              paddingHorizontal: 12,
+              backgroundColor: t.surfaceSubtle,
+            }}
+          >
+            <SymbolView name="magnifyingglass" size={16} tintColor={t.t2} />
+            <AppTextInput
+              testID="guard-login-search"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder={gt("Search saved logins…")}
+              accessibilityLabel={gt("Search saved logins")}
+              style={{ flex: 1, minHeight: 38, fontSize: 15, color: t.t1 }}
+            />
+            {searchQuery.length > 0 ? (
+              <Pressable
+                testID="guard-login-search-clear"
+                accessibilityRole="button"
+                accessibilityLabel={gt("Clear search")}
+                onPress={() => setSearchQuery("")}
+                style={{
+                  minWidth: 32,
+                  minHeight: 32,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <SymbolView name="xmark.circle.fill" size={16} tintColor={t.t2} />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
       </View>
-      {saved.length ? (
+      {filteredSaved.length ? (
         <Card>
-          {saved.map(({ entry, provider, title, hint }, index) => {
+          {filteredSaved.map(({ entry, provider, title, hint }, index) => {
             const open = !hiddenActions.includes(entry.id);
             return (
               <View
@@ -412,7 +467,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
           })}
         </Card>
       ) : null}
-      {available.length ? (
+      {filteredAvailable.length ? (
         <Card>
           <Pressable
             style={{ ...row, minHeight: 48 }}
@@ -424,9 +479,9 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
               {text("Accounts without saved logins")}
             </Text>
             <Text style={{ color: t.t2, fontSize: 13 }}>
-              {available.length === 1
+              {filteredAvailable.length === 1
                 ? text("1 account")
-                : text("{count} accounts", { count: available.length })}
+                : text("{count} accounts", { count: filteredAvailable.length })}
             </Text>
             <SymbolView
               name={expanded ? "chevron.down" : "chevron.right"}
@@ -435,7 +490,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
             />
           </Pressable>
           {expanded &&
-            available.map(({ account, title }) => (
+            filteredAvailable.map(({ account, title }) => (
               <Pressable
                 key={account.id}
                 accessibilityRole="button"
@@ -454,7 +509,9 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
             ))}
         </Card>
       ) : null}
-      {!saved.length && !available.length ? (
+      {normalizedQuery && !filteredSaved.length && !filteredAvailable.length ? (
+        <Text className="text-foreground-muted py-5">{gt("No matching logins")}</Text>
+      ) : !saved.length && !available.length ? (
         <Text className="text-foreground-muted py-5">
           {text("Save your username, password and two-step verification key here.")}
         </Text>
@@ -644,7 +701,21 @@ function GuardClient({
 }) {
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
   const resolved = prepared ? resolveMobileCustomApiConnection(prepared) : null;
-  const sessionKey = `${environmentId}\u0000${resolved?.httpBaseUrl ?? ""}`;
+  const [stickyBaseUrl, setStickyBaseUrl] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly httpBaseUrl: string;
+  } | null>(() => (resolved ? { environmentId, httpBaseUrl: resolved.httpBaseUrl } : null));
+  if (
+    resolved &&
+    (stickyBaseUrl?.environmentId !== environmentId ||
+      stickyBaseUrl.httpBaseUrl !== resolved.httpBaseUrl)
+  ) {
+    setStickyBaseUrl({ environmentId, httpBaseUrl: resolved.httpBaseUrl });
+  }
+  const stableBaseUrl =
+    resolved?.httpBaseUrl ??
+    (stickyBaseUrl?.environmentId === environmentId ? stickyBaseUrl.httpBaseUrl : "");
+  const sessionKey = `${environmentId}\u0000${stableBaseUrl}`;
   return (
     <GuardClientSession
       key={sessionKey}
@@ -670,10 +741,19 @@ function GuardClientSession({
   const active = useTabScreenActive();
   const [store] = useState(() => createMobileGuardStore(prepared, text));
   const c = store.view;
+  const previousPreparedRef = useRef<GuardPrepared>(prepared);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep requests on the latest committed connection without replacing the subscribed store.
   useLayoutEffect(() => {
     store.sync(prepared, text);
   }, [store, prepared, text]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh in place once the connection returns after a temporary drop without clearing the last snapshot.
+  useEffect(() => {
+    const wasDisconnected = previousPreparedRef.current === null;
+    previousPreparedRef.current = prepared;
+    if (wasDisconnected && prepared !== null && active) {
+      void c.refresh();
+    }
+  }, [active, c, prepared]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only the visible guard should poll the host.
   useEffect(() => {
     c.setPollingPaused(!active);

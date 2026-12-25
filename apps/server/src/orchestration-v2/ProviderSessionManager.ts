@@ -683,8 +683,23 @@ export const layerWithOptions = (
         (runtime.driver === "pi" ||
           runtime.providerSession.capabilities.turns.supportsNativeResume === true);
 
+      const runtimeIdleTimeout = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
+        options.idleTimeoutMs !== undefined
+          ? idleTimeout
+          : runtime.idleTimeoutMs !== undefined
+            ? Math.max(1, runtime.idleTimeoutMs)
+            : idleTimeout;
+      const runtimeResumableTimeout = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
+        options.idleTimeoutMs !== undefined
+          ? resumableTimeout
+          : runtime.idleTimeoutMs !== undefined
+            ? Math.max(resumableTimeout, runtime.idleTimeoutMs)
+            : resumableTimeout;
+
       const firstIdleCheck = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
-        canResume(runtime) ? Math.min(resumableTimeout, idleTimeout) : idleTimeout;
+        canResume(runtime)
+          ? Math.min(runtimeResumableTimeout(runtime), runtimeIdleTimeout(runtime))
+          : runtimeIdleTimeout(runtime);
       const idlePolicy = Effect.fn("ProviderSessionManager.idlePolicy")(function* (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         threadIds: Iterable<ThreadId>,
@@ -696,8 +711,8 @@ export const layerWithOptions = (
           protected: guards.some((guard) => guard.protected),
           delay:
             canResume(runtime) && guards.length > 0 && guards.every((guard) => guard.resumable)
-              ? resumableTimeout
-              : idleTimeout,
+              ? runtimeResumableTimeout(runtime)
+              : runtimeIdleTimeout(runtime),
         };
       });
 

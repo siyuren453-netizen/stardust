@@ -21,6 +21,7 @@ import { CodexAutoSwitchCapsule } from "../../../custom/CodexAutoSwitchControls"
 import { HeavyLoadQueueBanner } from "../../../custom/HeavyLoadQueueBanner";
 import { uiText } from "~/i18n";
 import { cn } from "~/lib/utils";
+import { useStableCallback } from "../../../hooks/useStableCallback";
 import { workspaceAreaProps } from "../../../lib/workspaceFocus";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../../providerInstances";
 import type { EnvironmentPresentation } from "../../../state/environments";
@@ -176,6 +177,9 @@ export function ChatViewComposerDock({
   activeProjectRef,
   ...props
 }: ChatViewComposerDockProps) {
+  const handleCompactContext = useStableCallback(() => {
+    composerRef.current?.compactContext();
+  });
   const heavyLoadBanner = deriveHeavyLoadQueueBannerState({
     isSendBusy: props.isSendBusy,
     activeRuntime: props.activeRuntime,
@@ -413,7 +417,7 @@ export function ChatViewComposerDock({
                                 enabled={props.settings.longConversationReminderEnabled}
                                 onCompact={
                                   props.manualCompactionProviderAvailable
-                                    ? () => composerRef.current?.compactContext()
+                                    ? handleCompactContext
                                     : undefined
                                 }
                                 compactDisabled={props.compactDisabled}

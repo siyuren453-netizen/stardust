@@ -1,4 +1,3 @@
-import { ReleaseNotesDialogHost } from "../components/settings/ReleaseNotesDialogHost";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -18,18 +17,9 @@ import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "rea
 import { appDisplayName, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPaletteHost as CommandPalette } from "../components/CommandPaletteHost";
-import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
-import { GuestShareDialogHost } from "../components/chat/GuestShareDialogHost";
-import { UseInAnotherAppDialogHost } from "../components/mcp/useInAnotherAppState";
-import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialogHost";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
-import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
-import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
-import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
-import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
-import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
@@ -100,6 +90,56 @@ const LazyConnectDeviceApprovalCoordinator = lazy(() =>
 const LazyChatGptWelcomeCoordinator = lazy(() =>
   import("../components/settings/ChatGptWelcomeCoordinator").then((module) => ({
     default: module.ChatGptWelcomeCoordinator,
+  })),
+);
+const LazyRelayClientInstallDialog = lazy(() =>
+  import("../components/cloud/RelayClientInstallDialog").then((module) => ({
+    default: module.RelayClientInstallDialog,
+  })),
+);
+const LazyConnectOnboardingDialog = lazy(() =>
+  import("../components/cloud/ConnectOnboardingDialog").then((module) => ({
+    default: module.ConnectOnboardingDialog,
+  })),
+);
+const LazySshPasswordPromptDialog = lazy(() =>
+  import("../components/desktop/SshPasswordPromptDialog").then((module) => ({
+    default: module.SshPasswordPromptDialog,
+  })),
+);
+const LazyWorktreeLayoutApprovalDialogHost = lazy(() =>
+  import("../components/WorktreeLayoutApprovalDialogHost").then((module) => ({
+    default: module.WorktreeLayoutApprovalDialogHost,
+  })),
+);
+const LazyCustomSnoozeDialogHost = lazy(() =>
+  import("../components/CustomSnoozeDialog").then((module) => ({
+    default: module.CustomSnoozeDialogHost,
+  })),
+);
+const LazyReleaseNotesDialogHost = lazy(() =>
+  import("../components/settings/ReleaseNotesDialogHost").then((module) => ({
+    default: module.ReleaseNotesDialogHost,
+  })),
+);
+const LazyGuestShareDialogHost = lazy(() =>
+  import("../components/chat/GuestShareDialogHost").then((module) => ({
+    default: module.GuestShareDialogHost,
+  })),
+);
+const LazyAddProjectToMachineDialogHost = lazy(() =>
+  import("../components/AddProjectToMachineDialogHost").then((module) => ({
+    default: module.AddProjectToMachineDialogHost,
+  })),
+);
+const LazyUseInAnotherAppDialogHost = lazy(() =>
+  import("../components/mcp/useInAnotherAppState").then((module) => ({
+    default: module.UseInAnotherAppDialogHost,
+  })),
+);
+const LazyThemeEditorHost = lazy(() =>
+  import("../components/settings/ThemeEditorHost").then((module) => ({
+    default: module.ThemeEditorHost,
   })),
 );
 const LazyDevReplayHost = import.meta.env.DEV
@@ -262,16 +302,18 @@ function RootRouteBranch() {
         {LazyDevReplayHost && primaryEnvironmentAuthenticated ? <LazyDevReplayHost /> : null}
       </Suspense>
       {isElectron ? <RunningThreadKeepAlive /> : null}
-      <RelayClientInstallDialog />
-      <ConnectOnboardingDialog />
-      <SshPasswordPromptDialog />
       <ConfirmDialogHost />
-      <WorktreeLayoutApprovalDialogHost />
-      <CustomSnoozeDialogHost />
-      <ReleaseNotesDialogHost allowAutoOpen={!isWelcome && import.meta.env.MODE !== "test"} />
-      <GuestShareDialogHost />
-      <AddProjectToMachineDialogHost />
-      <UseInAnotherAppDialogHost />
+      <Suspense fallback={null}>
+        <LazyRelayClientInstallDialog />
+        <LazyConnectOnboardingDialog />
+        <LazySshPasswordPromptDialog />
+        <LazyWorktreeLayoutApprovalDialogHost />
+        <LazyCustomSnoozeDialogHost />
+        <LazyReleaseNotesDialogHost allowAutoOpen={!isWelcome && import.meta.env.MODE !== "test"} />
+        <LazyGuestShareDialogHost />
+        <LazyAddProjectToMachineDialogHost />
+        <LazyUseInAnotherAppDialogHost />
+      </Suspense>
     </>
   );
   const appShell = (
@@ -306,7 +348,9 @@ function RootRouteBranch() {
         </FirstRunGate>
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
-      <ThemeEditorHost />
+      <Suspense fallback={null}>
+        <LazyThemeEditorHost />
+      </Suspense>
     </>
   );
 }

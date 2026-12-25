@@ -1,3 +1,4 @@
+import { heavyStorage, resolveHeavyDataDir } from "./heavyDataDir.ts";
 // @effect-diagnostics nodeBuiltinImport:off - fixed, guarded storage roots and file metadata.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -8,6 +9,7 @@ import {
   isDelegatedAppThread,
   type OrchestrationV2AppThread,
 } from "@t3tools/contracts";
+import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -18,7 +20,10 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
+import {
+  threadHtmlRenderAttachmentIds,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { reclaimFreePages } from "../persistence/DatabaseStorage.ts";
 import { ProjectionMaintenanceV2 } from "../orchestration-v2/ProjectionMaintenance.ts";
@@ -70,6 +75,7 @@ const bucketLabels: Record<SessionDataBucketId, readonly [string, string]> = {
 const bucketIds = Object.keys(bucketLabels) as SessionDataBucketId[];
 
 const daysSchema = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3650 }));
+const decodeUnknownJson = Schema.decodeOption(Schema.fromJsonString(Schema.Unknown));
 
 export const SessionDataDeleteThreadsBody = Schema.Struct({
   threadIds: Schema.optionalKey(Schema.Array(ThreadId).check(Schema.isMaxLength(5000))),
@@ -87,21 +93,78 @@ export const SessionDataCleanProviderBody = Schema.Struct({
 });
 export type SessionDataCleanProviderInput = typeof SessionDataCleanProviderBody.Type;
 
-// Keep attachment files for all non-deleted threads and tombstones (their files may still be
-// shown by a fork). The normal deletion outbox knows which tombstone files can be released.
-const fileProtection = Effect.fnUntraced(function* (brainRoots: ReadonlyArray<string>) {
+const fileProtection = Effect.fn("SessionData.fileProtection")(function* (
+  brainRoots: ReadonlyArray<string>,
+  scanAttachments = true,
+) {
   const sql = yield* SqlClient.SqlClient;
   const manager = yield* ProviderSessionManagerV2;
   const [threads, native] = yield* Effect.all([
-    sql<{ id: string }>`SELECT thread_id AS id FROM orchestration_v2_projection_threads`.pipe(
+    sql<{
+      id: ThreadId;
+    }>`SELECT thread_id AS id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL`.pipe(
       NodeSqliteClient.readOnly,
     ),
     readProtectedNativeIds(manager.isLive),
   ]);
+  const attachmentIds = new Set<string>();
+  if (scanAttachments) {
+    const rows = yield* sql<{ thread_id: ThreadId; id: string | null; payload: string | null }>`
+      WITH RECURSIVE visible(thread_id,through) AS (
+        SELECT thread_id, 9223372036854775807 FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+        UNION
+        SELECT run.thread_id, run.ordinal FROM visible
+          JOIN orchestration_v2_projection_threads child ON child.thread_id=visible.thread_id
+          JOIN orchestration_v2_projection_context_transfers x ON x.target_thread_id=child.thread_id AND x.type='fork'
+          JOIN orchestration_v2_projection_runs run ON run.run_id=json_extract(child.payload_json,'$.forkedFrom.runId')
+            AND run.thread_id=x.source_thread_id
+          WHERE json_extract(child.payload_json,'$.forkedFrom.type')='run'
+            AND json_extract(child.payload_json,'$.forkedFrom.threadId')=x.source_thread_id
+            AND json_extract(child.payload_json,'$.lineage.sideChat') IS NOT 1
+      ), ranges AS (SELECT thread_id,MAX(through) AS through FROM visible GROUP BY thread_id)
+      SELECT m.thread_id,json_extract(a.value,'$.id') AS id,NULL AS payload FROM ranges
+        JOIN orchestration_v2_projection_messages m USING(thread_id)
+        LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=m.run_id,
+        json_each(NULLIF(m.payload_json,''),'$.attachments') a WHERE COALESCE(r.ordinal,-1)<=ranges.through
+      UNION ALL
+      SELECT i.thread_id,json_extract(a.value,'$.id'),NULL FROM ranges
+        JOIN orchestration_v2_projection_turn_items i USING(thread_id)
+        LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=i.run_id,
+        json_each(NULLIF(i.payload_json,''),'$.questionAnswer.attachmentsByQuestionId') q,json_each(q.value) a
+        WHERE i.type='user_input_request' AND COALESCE(r.ordinal,-1)<=ranges.through
+      UNION ALL
+      SELECT t.thread_id,json_extract(a.value,'$.id'),NULL FROM orchestration_v2_projection_threads t,
+        json_each(NULLIF(t.payload_json,''),'$.guestShare.messages') m,json_each(m.value,'$.attachments') a
+        WHERE t.deleted_at IS NULL AND json_extract(m.value,'$.status')='pending'
+      UNION ALL
+      SELECT i.thread_id,NULL,i.payload_json FROM ranges JOIN orchestration_v2_projection_turn_items i USING(thread_id)
+        LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=i.run_id
+        WHERE i.type='dynamic_tool' AND COALESCE(r.ordinal,-1)<=ranges.through
+          AND (i.payload_json LIKE '%htmlRender%' OR i.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`} OR i.payload_json LIKE '%preview_recording_stop%')
+    `.pipe(NodeSqliteClient.readOnly);
+    for (const row of rows) {
+      if (row.id) attachmentIds.add(row.id.toLowerCase());
+      if (row.payload) {
+        const parsed = decodeUnknownJson(row.payload);
+        if (parsed._tag === "Some" && typeof parsed.value === "object" && parsed.value !== null) {
+          const item = parsed.value as { toolName?: unknown; output?: unknown };
+          for (const ref of threadHtmlRenderAttachmentIds(row.thread_id, [
+            {
+              toolName: typeof item.toolName === "string" ? item.toolName : null,
+              output: item.output,
+            },
+          ])) {
+            attachmentIds.add(ref.toLowerCase());
+          }
+        }
+      }
+    }
+  }
   const antigravity = yield* tryFs(() =>
     expandAntigravityProtection(brainRoots, native.antigravity),
   );
   return {
+    attachmentIds,
     nativeIds: [...antigravity, ...native.codex],
     attachmentSegments: new Set(
       threads.flatMap(({ id }) => toSafeThreadAttachmentSegment(id) ?? []),
@@ -137,9 +200,13 @@ export const cleanProviderSessionData = Effect.fn("SessionData.cleanProviderData
   if (yield* (yield* SafeMode.SafeMode).active) {
     return { ok: true as const, removedCount: 0, freedBytes: 0, skippedCount: selected.length };
   }
-  const layout = yield* tryFs(() => bucketRoots(config));
+  const { location } = yield* heavyStorage(config.stateDir);
+  const layout = yield* tryFs(() => bucketRoots(config, location.activePath));
   const cutoff = sessionDataCutoff(now, olderThanDays);
-  const protection = yield* fileProtection(layout.roots["antigravity-brain"]);
+  const protection = yield* fileProtection(
+    layout.roots["antigravity-brain"],
+    selected.some((id) => id === "orphan-attachments" || id === "attachments"),
+  );
   let removedCount = 0;
   let freedBytes = 0;
   let skippedCount = 0;
@@ -163,7 +230,7 @@ export const cleanProviderSessionData = Effect.fn("SessionData.cleanProviderData
         // Refresh active-provider state before touching a session/cache item. Attachments are
         // separately protected by the original owner segment and the recent-file floor.
         if (id !== "logs" && id !== "attachments") {
-          const current = yield* fileProtection(layout.roots["antigravity-brain"]);
+          const current = yield* fileProtection(layout.roots["antigravity-brain"], false);
           const parent = NodePath.dirname(candidate.path);
           if (
             [
@@ -410,7 +477,8 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
     browserArtifactsAfterDays: settings.storageCleanup.browserArtifactsAfterDays,
   };
 
-  const layout = yield* tryFs(() => bucketRoots(config));
+  const location = yield* tryFs(() => resolveHeavyDataDir(config.stateDir, settings.heavyDataDir));
+  const layout = yield* tryFs(() => bucketRoots(config, location.activePath));
   const [protection, fileBytes, walBytes, freelistRows, pageSizeRows, autoVacuumRows] =
     yield* Effect.all(
       [
@@ -558,12 +626,48 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
         a.threadId.localeCompare(b.threadId),
     );
 
+  const breakdown = yield* sql<{
+    name: string;
+    bytes: number;
+    kind: string;
+  }>`SELECT d.name, d.pgsize AS bytes, s.type AS kind
+    FROM dbstat('main',1) d JOIN sqlite_schema s ON s.name = d.name
+    WHERE s.type='index' OR d.name IN ('orchestration_v2_projection_turn_items','orchestration_v2_projection_nodes',
+      'orchestration_events','orchestration_command_receipts','orchestration_v2_events','orchestration_v2_command_receipts','orchestration_v2_projection_messages')`.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => {
+      const sizes = new Map(rows.map((row) => [row.name, row.bytes]));
+      const bytes = (name: string) => sizes.get(name) ?? 0;
+      return {
+        turnItemsBytes: bytes("orchestration_v2_projection_turn_items"),
+        nodesBytes: bytes("orchestration_v2_projection_nodes"),
+        eventsBytes: bytes("orchestration_events") + bytes("orchestration_command_receipts"),
+        legacyEventsBytes:
+          bytes("orchestration_v2_events") + bytes("orchestration_v2_command_receipts"),
+        messagesBytes: bytes("orchestration_v2_projection_messages"),
+        indexesBytes: rows.reduce((sum, row) => sum + (row.kind === "index" ? row.bytes : 0), 0),
+        freelistBytes: reclaimableBytes,
+      };
+    }),
+    Effect.orElseSucceed(() => undefined),
+  );
   const bucketsTotalBytes = buckets.reduce((sum, bucket) => sum + bucket.totalBytes, 0);
 
   return {
+    heavyDataDir: location,
+    reclaimScheduled: yield* tryFs(() =>
+      NodeFSP.stat(NodePath.join(NodePath.dirname(config.dbPath), "reclaim-requested")).then(
+        (st) => st.isFile(),
+        (error) => {
+          if (error.code === "ENOENT") return false;
+          throw error;
+        },
+      ),
+    ),
     scannedAt,
     totalBytes: fileBytes + walBytes + bucketsTotalBytes,
     database: {
+      ...(breakdown && { breakdown }),
       fileBytes,
       walBytes,
       reclaimableBytes,
@@ -599,7 +703,7 @@ interface SqlOverviewCache {
 
 const overviewCache = new WeakMap<SqlClient.SqlClient, SqlOverviewCache>();
 
-const invalidateSessionDataOverview = Effect.gen(function* () {
+export const invalidateSessionDataOverview = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   eventsBytesCache.delete(sql);
   const bucket = overviewCache.get(sql);
@@ -870,7 +974,7 @@ export const compactSessionDatabase = Effect.fn("SessionData.compactDatabase")(f
     yield* Clock.currentTimeMillis,
     Effect.void,
     1,
-  ).pipe(Effect.orElseSucceed(() => 0));
+  );
   const deletedEventCount = pruned.deletedEventCount;
 
   const [freelistBeforeRows, autoVacuumRows] = yield* Effect.all([

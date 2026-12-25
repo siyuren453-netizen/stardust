@@ -553,6 +553,80 @@ function knownOptions(
   );
 }
 
+const REASONING_OPTION_IDS: ReadonlySet<string> = new Set([
+  "effort",
+  "reasoningEffort",
+  "thinkingLevel",
+  "thought_level",
+]);
+const REASONING_EFFORT_LADDER: ReadonlyArray<string> = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+function findReasoningDescriptor(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
+): Extract<ProviderOptionDescriptor, { readonly type: "select" }> | undefined {
+  if (descriptors === undefined) return undefined;
+  return (
+    descriptors.find(
+      (descriptor): descriptor is Extract<ProviderOptionDescriptor, { readonly type: "select" }> =>
+        descriptor.type === "select" && descriptor.role === "reasoning",
+    ) ??
+    descriptors.find(
+      (descriptor): descriptor is Extract<ProviderOptionDescriptor, { readonly type: "select" }> =>
+        descriptor.type === "select" && REASONING_OPTION_IDS.has(descriptor.id),
+    )
+  );
+}
+
+/**
+ * Inherits only the parent's explicit reasoning/effort setting across models or providers,
+ * translating to the target's reasoning option and stepping down when the target's highest
+ * supported tier is lower than the parent's.
+ */
+function inheritedReasoningEffortOptions(input: {
+  readonly parentOptions: ReadonlyArray<ProviderOptionSelection> | undefined;
+  readonly parentDescriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined;
+  readonly targetDescriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined;
+}): ReadonlyArray<ProviderOptionSelection> | undefined {
+  if (!input.parentOptions?.length) return undefined;
+  const targetReasoning = findReasoningDescriptor(input.targetDescriptors);
+  if (targetReasoning === undefined) return undefined;
+  const parentReasoningId = findReasoningDescriptor(input.parentDescriptors)?.id;
+  const rawParentEffort = input.parentOptions.find(
+    (selection): selection is { readonly id: string; readonly value: string } =>
+      typeof selection.value === "string" &&
+      (selection.id === parentReasoningId || REASONING_OPTION_IDS.has(selection.id)),
+  )?.value;
+  if (rawParentEffort === undefined) return undefined;
+  const normalizedEffort = rawParentEffort.trim().toLowerCase();
+  const canonicalEffort = normalizedEffort === "ultracode" ? "xhigh" : normalizedEffort;
+
+  const exactChoice = targetReasoning.options.find(
+    (choice) => choice.id.toLowerCase() === canonicalEffort,
+  );
+  if (exactChoice !== undefined) {
+    return [{ id: targetReasoning.id, value: exactChoice.id }];
+  }
+
+  const parentRank = REASONING_EFFORT_LADDER.indexOf(canonicalEffort);
+  if (parentRank < 0) return undefined;
+  let bestChoice: { readonly id: string; readonly rank: number } | undefined;
+  for (const choice of targetReasoning.options) {
+    const rank = REASONING_EFFORT_LADDER.indexOf(choice.id.toLowerCase());
+    if (rank >= 0 && rank <= parentRank && rank > (bestChoice?.rank ?? -1)) {
+      bestChoice = { id: choice.id, rank };
+    }
+  }
+  return bestChoice === undefined ? undefined : [{ id: targetReasoning.id, value: bestChoice.id }];
+}
+
 /** Skip checks without descriptors; reject duplicate IDs because consumers disagree on precedence. */
 function invalidOptionSelections(
   selections: ReadonlyArray<ProviderOptionSelection>,
@@ -1897,12 +1971,25 @@ const make = Effect.gen(function* () {
       instanceId === inheritedSelection.instanceId &&
       (advertised?.slug ?? model) ===
         (advertisedModel(provider, inheritedSelection.model)?.slug ?? inheritedSelection.model);
+    const parentProvider =
+      instanceId === inheritedSelection.instanceId
+        ? provider
+        : input.providers.find(
+            (candidate) => candidate.instanceId === inheritedSelection.instanceId,
+          );
     let options = inheritsOptions
       ? knownOptions(
           withLegacyUltracodeEffort(descriptors, inheritedSelection.options),
           descriptors,
         )
-      : undefined;
+      : inheritedReasoningEffortOptions({
+          parentOptions: inheritedSelection.options,
+          parentDescriptors:
+            parentProvider === undefined
+              ? undefined
+              : advertisedOptionDescriptors(parentProvider, inheritedSelection.model),
+          targetDescriptors: descriptors,
+        });
     if (requestedOptions !== undefined || antigravityTarget !== undefined) {
       const selections = new Map(
         (requestedOptions?.length === 0 ? [] : (options ?? [])).map((selection) => [

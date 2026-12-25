@@ -13,11 +13,19 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { authenticateRawRouteWithScope } from "../http.ts";
 import * as BarkPushService from "./barkPushService.ts";
 
+const decodeTarget = Schema.Struct({
+  id: Schema.optionalKey(Input.boundedString(128)),
+  label: Schema.optionalKey(Input.boundedString(128)),
+  serverUrl: Input.boundedString(4096),
+  enabled: Schema.optionalKey(Schema.Boolean),
+});
+
 const decodeConfig = Schema.decodeUnknownOption(
   Schema.Struct({
     notificationEvents: Schema.optionalKey(NotificationEvents),
     enabled: Schema.Boolean,
-    serverUrl: Input.boundedString(4096),
+    serverUrl: Schema.optionalKey(Input.boundedString(4096)),
+    targets: Schema.optionalKey(Schema.Array(decodeTarget).check(Schema.isMaxLength(32))),
   }),
 );
 function jsonNoStore(body: unknown, status = 200) {
@@ -79,6 +87,8 @@ export function makeBarkPushRoutes() {
         configured: config.configured,
         serverUrl: config.serverUrl,
         maskedUrl: config.maskedUrl,
+        targets: config.targets,
+        recentDeliveries: config.recentDeliveries,
         updatedAt: config.updatedAt,
       });
     }).pipe(
@@ -98,12 +108,12 @@ export function makeBarkPushRoutes() {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
       const body = Option.getOrNull(decodeConfig(rawBody));
-      if (!body) {
+      if (!body || (body.serverUrl === undefined && body.targets === undefined)) {
         return jsonNoStore(
           {
             ok: false,
             errorCode: "invalid_request",
-            error: "请求参数格式无效，请提供 enabled 与 serverUrl。",
+            error: "请求参数格式无效，请提供 enabled 与 serverUrl 或 targets。",
             message: "Invalid JSON payload.",
           },
           400,
@@ -114,7 +124,8 @@ export function makeBarkPushRoutes() {
       const saved = yield* barkPush.saveConfig({
         enabled: body.enabled,
         notificationEvents: body.notificationEvents,
-        serverUrl: body.serverUrl,
+        ...(body.serverUrl === undefined ? {} : { serverUrl: body.serverUrl }),
+        ...(body.targets === undefined ? {} : { targets: body.targets }),
       });
       return jsonNoStore({
         ok: true,
@@ -123,6 +134,8 @@ export function makeBarkPushRoutes() {
         configured: saved.configured,
         serverUrl: saved.serverUrl,
         maskedUrl: saved.maskedUrl,
+        targets: saved.targets,
+        recentDeliveries: saved.recentDeliveries,
         updatedAt: saved.updatedAt,
       });
     }).pipe(
@@ -157,6 +170,7 @@ export function makeBarkPushRoutes() {
         ok: result.ok,
         statusCode: result.statusCode,
         ...(result.error === undefined ? {} : { error: result.error }),
+        ...(result.deliveries === undefined ? {} : { deliveries: result.deliveries }),
         message: result.ok
           ? "测试推送已发送，请留意手机锁屏通知。"
           : (result.error ?? "测试推送发送失败，请检查网络或 Bark 推送地址。"),

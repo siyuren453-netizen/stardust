@@ -5,6 +5,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildFileTransferStatusHeader,
+  classifyDropboxItemCategory,
+  countDropboxItemsByCategory,
+  filterDropboxItems,
+  isDropboxItemPreviewableMedia,
   resolveFileTransferConnectionStatus,
   resolveFileTransferUploadDestination,
 } from "./fileTransferScreenPresentation";
@@ -193,4 +197,77 @@ it("includes Downloads in the shared file transfer segments", () => {
   expect(
     [...segments.matchAll(/id: "(dropbox|host-fs|downloads)"/g)].map((match) => match[1]),
   ).toEqual(["dropbox", "host-fs", "downloads"]);
+});
+
+it("filters dropbox items by query and category and identifies previewable images and PDFs", () => {
+  const items = [
+    {
+      id: "1",
+      kind: "file" as const,
+      name: "design.png",
+      mimeType: "image/png",
+      sizeBytes: 1200,
+      isImage: true,
+      sourceClient: "ios" as const,
+      sourceLabel: "iOS",
+      createdAt: "2026-12-20T01:00:00.000Z",
+      expiresAt: "2026-12-27T01:00:00.000Z",
+    },
+    {
+      id: "2",
+      kind: "file" as const,
+      name: "report.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 2400,
+      isImage: false,
+      sourceClient: "desktop" as const,
+      sourceLabel: "Mac",
+      createdAt: "2026-12-20T02:00:00.000Z",
+      expiresAt: "2026-12-27T02:00:00.000Z",
+    },
+    {
+      id: "3",
+      kind: "text" as const,
+      name: "snippet",
+      mimeType: "text/plain",
+      sizeBytes: 32,
+      isImage: false,
+      textPreview: "API endpoint notes",
+      sourceClient: "ios" as const,
+      sourceLabel: "iOS",
+      createdAt: "2026-12-20T03:00:00.000Z",
+      expiresAt: "2026-12-27T03:00:00.000Z",
+    },
+    {
+      id: "4",
+      kind: "file" as const,
+      name: "build.apk",
+      mimeType: "application/vnd.android.package-archive",
+      sizeBytes: 8000,
+      isImage: false,
+      sourceClient: "desktop" as const,
+      sourceLabel: "Mac",
+      createdAt: "2026-12-20T04:00:00.000Z",
+      expiresAt: "2026-12-27T04:00:00.000Z",
+    },
+  ];
+
+  expect(items.map(classifyDropboxItemCategory)).toEqual(["image", "document", "text", "other"]);
+  expect(countDropboxItemsByCategory(items)).toEqual({
+    all: 4,
+    image: 1,
+    text: 1,
+    document: 1,
+    other: 1,
+  });
+  expect(items.map(isDropboxItemPreviewableMedia)).toEqual(["image", "pdf", null, null]);
+  expect(filterDropboxItems(items, { query: "report", category: "all" }).map((i) => i.id)).toEqual([
+    "2",
+  ]);
+  expect(
+    filterDropboxItems(items, { query: "endpoint", category: "text" }).map((i) => i.id),
+  ).toEqual(["3"]);
+  expect(filterDropboxItems(items, { query: "", category: "image" }).map((i) => i.id)).toEqual([
+    "1",
+  ]);
 });

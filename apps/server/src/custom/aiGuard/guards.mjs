@@ -21,6 +21,92 @@ const slotNumber = (value) => Number.isSafeInteger(value) && value >= 1;
 const hiddenReason = "已隐藏详细信息";
 const blockedAfterMs = 120000;
 const staleAfterMs = 90000;
+const jsonFileCache = new Map();
+
+async function readCachedJson(filePath) {
+  let st;
+  try {
+    st = await NodeFS.promises.stat(filePath, { bigint: true });
+  } catch (error) {
+    jsonFileCache.delete(filePath);
+    throw error;
+  }
+  const cached = jsonFileCache.get(filePath);
+  if (
+    cached &&
+    cached.mtimeNs === st.mtimeNs &&
+    cached.ctimeNs === st.ctimeNs &&
+    cached.size === st.size &&
+    cached.ino === st.ino
+  ) {
+    return cached.data;
+  }
+  try {
+    const data = JSON.parse(await NodeFS.promises.readFile(filePath, "utf8"));
+    jsonFileCache.set(filePath, {
+      mtimeNs: st.mtimeNs,
+      ctimeNs: st.ctimeNs,
+      size: st.size,
+      ino: st.ino,
+      data,
+    });
+    return data;
+  } catch (error) {
+    jsonFileCache.delete(filePath);
+    throw error;
+  }
+}
+
+export async function readCachedSnapshot(id, now = Date.now(), base = join(homedir(), ".orca")) {
+  requireValid(Object.hasOwn(roots, id));
+  const dir = join(base, roots[id]);
+  let state;
+  try {
+    state = await readCachedJson(join(dir, "egress-state.json"));
+  } catch {
+    return null;
+  }
+  const age = now - state?.updatedAt;
+  if (!(age >= -5000 && age <= staleAfterMs)) return null;
+  if (id === "codex") {
+    if (!Array.isArray(state.slots) || state.slots.length === 0) return null;
+    return normalize("codex", { gateway: { ...state, running: true } });
+  }
+  let allowedIp = typeof state.allowedIp === "string" ? state.allowedIp : "";
+  if (!allowedIp) {
+    try {
+      const saved = await readCachedJson(join(dir, "allowed-ip.json"));
+      if (typeof saved?.allowedIp === "string") allowedIp = saved.allowedIp;
+    } catch {
+      // Optional local policy file; keep empty when absent.
+    }
+  }
+  return normalize(id, {
+    snapshot: {
+      running: true,
+      healthy: state.ready === true,
+      ready: state.ready === true,
+      gateway_port: state.listenPort ?? ports[id],
+      active_node: state.activeNode ?? "",
+      node: state.pinnedNode ?? state.activeNode ?? "",
+      current_ip: state.currentIp ?? "",
+      country_code: state.countryCode ?? "",
+      allowed_ip: allowedIp,
+      guard_mode: state.guardMode ?? "",
+      browser_grants: state.browserGrants ?? state.browser_grants ?? null,
+      probe_degraded: state.probeDegraded === true,
+      claude_restart_required:
+        state.claudeRestartRequired === true || state.claude_restart_required === true,
+      claude_path_mismatch:
+        state.claudePathMismatch === true || state.claude_path_mismatch === true,
+      last_verified_at: state.lastVerifiedAt,
+      connections: state.activeConnections,
+      blocked: state.blockedConnections,
+      total: state.totalConnections,
+      reason: state.reason ?? "",
+    },
+  });
+}
 export function listening(port) {
   return new Promise((resolve) => {
     const s = createConnection({ host: "127.0.0.1", port });
@@ -190,6 +276,10 @@ export function normalize(id, r) {
   };
 }
 async function snapshot(id, refresh = false) {
+  if (!refresh) {
+    const cached = await readCachedSnapshot(id);
+    if (cached) return cached;
+  }
   if (refresh && id !== "codex") {
     root(id);
     const r = await fetch("http://127.0.0.1:" + ports[id] + "/status?refresh=1", {
@@ -226,9 +316,7 @@ export async function exitStates(now = Date.now(), base = join(homedir(), ".orca
   for (const [id, directory] of Object.entries(roots)) {
     let state;
     try {
-      state = JSON.parse(
-        await NodeFS.promises.readFile(join(base, directory, "egress-state.json"), "utf8"),
-      );
+      state = await readCachedJson(join(base, directory, "egress-state.json"));
     } catch (error) {
       if (error?.code === "ENOENT") continue;
     }

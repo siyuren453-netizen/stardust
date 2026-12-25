@@ -335,9 +335,9 @@ describe("DesktopUpdates", () => {
   });
 
   it.effect(
-    "does not run startup or periodic update checks by default while keeping manual checks",
+    "skips startup and periodic update checks when STARDUST_DISABLE_AUTO_UPDATE_CHECK=1 while keeping manual checks",
     () => {
-      const harness = makeHarness();
+      const harness = makeHarness({ env: { STARDUST_DISABLE_AUTO_UPDATE_CHECK: "1" } });
 
       return Effect.scoped(
         Effect.gen(function* () {
@@ -356,28 +356,25 @@ describe("DesktopUpdates", () => {
     },
   );
 
-  it.effect(
-    "checks shortly after startup and then every four hours when STARDUST_AUTO_UPDATE_CHECK=1",
-    () => {
-      const harness = makeHarness({ env: { STARDUST_AUTO_UPDATE_CHECK: "1" } });
+  it.effect("checks shortly after startup and then every four hours by default", () => {
+    const harness = makeHarness();
 
-      return Effect.scoped(
-        Effect.gen(function* () {
-          const updates = yield* DesktopUpdates.DesktopUpdates;
-          yield* updates.configure;
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
 
-          yield* TestClock.adjust("15 seconds");
-          assert.equal(harness.checkCount(), 1);
+        yield* TestClock.adjust("15 seconds");
+        assert.equal(harness.checkCount(), 1);
 
-          yield* TestClock.adjust("3 hours");
-          assert.equal(harness.checkCount(), 1);
+        yield* TestClock.adjust("3 hours");
+        assert.equal(harness.checkCount(), 1);
 
-          yield* TestClock.adjust("1 hour");
-          assert.equal(harness.checkCount(), 2);
-        }),
-      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-    },
-  );
+        yield* TestClock.adjust("1 hour");
+        assert.equal(harness.checkCount(), 2);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
 
   it.effect(
     "defers the startup update check until the main window has revealed when DesktopWindow is present",
@@ -385,7 +382,6 @@ describe("DesktopUpdates", () => {
       Effect.gen(function* () {
         const firstReveal = yield* Deferred.make<void>();
         const harness = makeHarness({
-          env: { STARDUST_AUTO_UPDATE_CHECK: "1" },
           awaitFirstReveal: Deferred.await(firstReveal),
         });
 

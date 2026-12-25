@@ -16,6 +16,7 @@ import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
+import { useIdleMemoryShrunk } from "../../lib/idleMemoryShrinker";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import {
@@ -92,6 +93,7 @@ export function RightPanelSurfaceContent(props: {
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
+  const idleMemoryShrunk = useIdleMemoryShrunk();
   if (surface === null) return null;
   switch (surface.kind) {
     case "tasks":
@@ -114,6 +116,7 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     case "terminal":
+      if (idleMemoryShrunk && !visible) return null;
       return (
         <PersistentThreadTerminalPanel
           {...props.terminal}

@@ -382,7 +382,7 @@ export function OverviewTaskList({
     {
       id: "done" as const,
       title: text("Recently completed"),
-      rows: view === "done" ? groups.done.slice(0, doneVisibleCount) : [],
+      rows: groups.done.slice(0, doneVisibleCount),
       totalCount: groups.done.length,
     },
   ];
@@ -416,63 +416,45 @@ export function OverviewTaskList({
           </>
         }
       />
+      <div
+        role="tablist"
+        aria-label={overviewText("Filter by status")}
+        className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border px-4 py-1.5"
+      >
+        {[
+          {
+            id: "all" as const,
+            title: text("All tasks"),
+            count: sections.reduce(
+              (sum, section) => sum + (section.totalCount ?? section.rows.length),
+              0,
+            ),
+          },
+          ...sections.map(({ id, title, rows, totalCount }) => ({
+            id,
+            title,
+            count: totalCount ?? rows.length,
+          })),
+        ].map(({ id, title, count }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={view === id}
+            onClick={() => selectView(id)}
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:bg-muted aria-selected:bg-(--glimmer-accent-soft) aria-selected:text-(--glimmer-lamp-text)"
+          >
+            {title}
+            <span className="tabular-nums">{count}</span>
+          </button>
+        ))}
+      </div>
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4.5 py-4">
         {sections
-          .filter((section) =>
-            section.id === "done"
-              ? section.totalCount > 0
-              : view === "all"
-                ? section.rows.length > 0
-                : section.id === view && section.rows.length > 0,
-          )
+          .filter((section) => (view === "all" ? section.rows.length > 0 : view === section.id))
           .map((section) => (
-            <WorkspaceList
-              key={section.id}
-              title={view === "all" && section.id !== "done" ? section.title : null}
-            >
-              {section.id === "done" ? (
-                <>
-                  <button
-                    type="button"
-                    className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs text-muted-foreground hover:bg-muted/50"
-                    onClick={() => selectView(view === "done" ? "all" : "done")}
-                  >
-                    <span>{text("Recently completed {count}", { count: section.totalCount })}</span>
-                    <span aria-hidden>{view === "done" ? "⌄" : "›"}</span>
-                  </button>
-                  {view === "done" && section.rows.length ? (
-                    <>
-                      {section.rows.map(({ thread, status }) => (
-                        <OverviewTaskRow
-                          key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
-                          thread={thread}
-                          project={projectNames.get(projectKey(thread))}
-                          hostLabel={
-                            showHostTag
-                              ? (labelById.get(thread.environmentId) ?? thread.environmentId)
-                              : undefined
-                          }
-                          provider={providerFor(thread)}
-                          status={status}
-                        />
-                      ))}
-                      {section.totalCount > section.rows.length ? (
-                        <div className="flex justify-end px-3.5 py-2">
-                          <Button
-                            size="compact"
-                            variant="ghost-muted"
-                            onClick={() => setDoneVisibleCount((count) => count + DONE_PAGE_SIZE)}
-                          >
-                            {overviewText("Show {count} more", {
-                              count: section.totalCount - section.rows.length,
-                            })}
-                          </Button>
-                        </div>
-                      ) : null}
-                    </>
-                  ) : null}
-                </>
-              ) : section.rows.length ? (
+            <WorkspaceList key={section.id} title={view === "all" ? section.title : null}>
+              {section.rows.length ? (
                 <>
                   {section.rows.map(({ thread, status }) => (
                     <OverviewTaskRow
@@ -488,6 +470,19 @@ export function OverviewTaskList({
                       status={status}
                     />
                   ))}
+                  {section.totalCount !== undefined && section.totalCount > section.rows.length ? (
+                    <div className="flex justify-end px-3.5 py-2">
+                      <Button
+                        size="compact"
+                        variant="ghost-muted"
+                        onClick={() => setDoneVisibleCount((count) => count + DONE_PAGE_SIZE)}
+                      >
+                        {overviewText("Show {count} more", {
+                          count: section.totalCount - section.rows.length,
+                        })}
+                      </Button>
+                    </div>
+                  ) : null}
                 </>
               ) : (
                 <p className="px-3.5 py-2.5 text-xs text-muted-foreground">

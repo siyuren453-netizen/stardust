@@ -1,4 +1,3 @@
-import { platformProfile } from "~/lib/PlatformProfile";
 import { uiText } from "../../i18n";
 import { useState } from "react";
 import { useCommunityUpdates } from "../../state/communityUpdates";
@@ -10,6 +9,7 @@ import {
   communityOfferedVersion,
   communityUpdateActions,
   desktopCanSelfUpdate,
+  isDesktopUpdateBlockedByActiveWork,
 } from "../../state/communityUpdates.logic";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -17,6 +17,7 @@ import { SettingsRow } from "./settingsLayout";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { useUiText } from "../../i18n/useUiText";
 import {
+  CommunityUpdateActiveWorkActions,
   openCommunityUpdatePage,
   releaseNotesUrl,
   updateAndRestartCommunityRelease,
@@ -90,6 +91,19 @@ export function CommunityUpdateSettings({ versionRowId }: { versionRowId?: strin
   const showInstall = actions.canInstall && updateFound;
   const desktopError =
     canSelfUpdate && desktopState?.status === "error" ? desktopState.message : null;
+  const displayError = canSelfUpdate
+    ? desktopError
+      ? updaterMessage(desktopError)
+      : state.status === "error" && desktopState?.status === "idle"
+        ? state.error
+        : null
+    : state.error;
+  const blockedByActiveWork =
+    showInstall &&
+    desktopState?.downloadedVersion !== null &&
+    (state.blockedInstall !== null ||
+      state.waitingForIdleInstallVersion !== null ||
+      isDesktopUpdateBlockedByActiveWork(desktopState));
   const percent =
     typeof desktopState?.downloadPercent === "number"
       ? Math.floor(desktopState.downloadPercent)
@@ -131,11 +145,14 @@ export function CommunityUpdateSettings({ versionRowId }: { versionRowId?: strin
             <Button
               size="xs"
               variant="link"
-              disabled={state.status === "checking" || phase === "downloading" || installing}
+              disabled={
+                state.status === "checking" ||
+                desktopState?.status === "checking" ||
+                phase === "downloading" ||
+                installing
+              }
               onClick={() => {
                 void state.check(true);
-                if (canSelfUpdate && !platformProfile.isWindowsDesktop)
-                  void window.desktopBridge?.checkForUpdate();
               }}
             >
               {copy("Check for Updates")}
@@ -143,32 +160,33 @@ export function CommunityUpdateSettings({ versionRowId }: { versionRowId?: strin
           </span>
         }
         description={
-          statusText || state.error || desktopError ? (
-            <span role="status">
-              {state.error ?? (desktopError ? updaterMessage(desktopError) : statusText)}
-            </span>
+          statusText || displayError ? (
+            <span role="status">{displayError ?? statusText}</span>
           ) : null
         }
       />
       {updateFound && (
         <div className="space-y-2 px-1 text-sm text-muted-foreground">
           <div className="flex flex-wrap gap-2">
-            {showInstall && (
-              <Button
-                size="sm"
-                disabled={phase === "downloading" || installing}
-                onClick={() => {
-                  setInstalling(true);
-                  void updateAndRestartCommunityRelease().finally(() => setInstalling(false));
-                }}
-              >
-                {phase === "downloading"
-                  ? copy("Downloading {percent}%", { percent })
-                  : installing
-                    ? copy("Preparing update…")
-                    : copy("Update and restart")}
-              </Button>
-            )}
+            {showInstall &&
+              (blockedByActiveWork ? (
+                <CommunityUpdateActiveWorkActions />
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={phase === "downloading" || installing}
+                  onClick={() => {
+                    setInstalling(true);
+                    void updateAndRestartCommunityRelease().finally(() => setInstalling(false));
+                  }}
+                >
+                  {phase === "downloading"
+                    ? copy("Downloading {percent}%", { percent })
+                    : installing
+                      ? copy("Preparing update…")
+                      : copy("Update and restart")}
+                </Button>
+              ))}
             <Button
               size="sm"
               variant="outline"

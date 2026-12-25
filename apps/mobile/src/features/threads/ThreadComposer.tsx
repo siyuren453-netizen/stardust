@@ -119,6 +119,7 @@ import {
   ComposerDictationDraftContent,
   ComposerDictationError,
   ComposerDictationPrimaryAction,
+  ComposerDictationStartAction,
   ComposerDictationStatus,
   ComposerDictationToolbar,
 } from "../voice-input/ComposerDictationControl";
@@ -1026,7 +1027,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     PROVIDER_SEND_TURN_MAX_ATTACHMENTS - draftAttachments.length,
                   )}
                   dictation={
-                    voiceInput.isAvailable && !props.activeThreadBusy && queuedEdit === null
+                    voiceInput.isAvailable && queuedEdit === null
                       ? voiceInput.state.phase === "error" &&
                         voiceInput.state.errorAction === "settings"
                         ? {
@@ -1047,6 +1048,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 />
                 {modelControl}
                 {props.inlineTrailingAccessory}
+                {!isVoiceInputPresented &&
+                voiceInput.isAvailable &&
+                draftMessage.trim().length === 0 &&
+                queuedEdit === null ? (
+                  <ComposerDictationStartAction
+                    size={usesLargeControls ? "large" : "regular"}
+                    state={voiceInput.state}
+                    isAvailable={voiceInput.isAvailable}
+                    disabled={isSubmissionLocked}
+                    onStart={voiceInput.start}
+                    onCancel={voiceInput.cancel}
+                  />
+                ) : null}
                 {(() => {
                   const trailingActionKey = showStopAction
                     ? "stop"

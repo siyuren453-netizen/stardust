@@ -9,6 +9,7 @@ import type { AppBarMenu } from "../components/ui/AppBar.types";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
+import { FilePreviewModal, type FilePreviewSource } from "../components/ui/FilePreviewModal";
 import { Notice } from "../components/ui/Notice";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { useWorkspaceScrollInsets } from "../features/layout/workspace/useWorkspaceScrollInsets";
@@ -20,7 +21,6 @@ import { BuildProgressBanner } from "./BuildProgressBanner";
 import { clearFileTransferNotice } from "./fileTransferManager";
 import {
   TransferListPaginationFooter,
-  DownloadedImagePreviewModal,
   TextContentPreviewModal,
 } from "./FileTransferScreenOverlays";
 import { DownloadedFileCard } from "./FileTransferDownloadedCard";
@@ -74,7 +74,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     deletingDownloadId,
     setPreviewImage,
     downloadedFiles,
-    items,
     isRainyWindow,
     surface,
     setActiveTab,
@@ -85,6 +84,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     displayFeedback,
     previewImage,
     previewTextItem,
+    previewMediaSource,
+    setPreviewMediaSource,
+    previewingItemId,
   } = data;
   const {
     tokens,
@@ -96,6 +98,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     visibleHostEntries,
     activeDownloadHostPath,
     activeDownloadItemId,
+    filteredDropboxItems,
     visibleDropboxItems,
     downloadsActionBusy,
     visibleDownloadedFiles,
@@ -114,9 +117,14 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     loadMoreDropboxItems,
     handleCopyText,
     handlePreviewText,
+    handlePreviewMediaItem,
     handleDownloadAndShare,
     handleDeleteItem,
     handleCopyPreviewText,
+    dropboxSelectionMode,
+    selectedDropboxIds,
+    enterDropboxSelectionMode,
+    toggleDropboxSelection,
     canUpload,
     handlePickDocuments,
     handlePickMedia,
@@ -152,7 +160,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const fileTransferControlsBusy = transferBusy || pickingUpload;
   const hostListExtraData = `${activeDownloadHostPath ?? ""}:${fileTransferControlsBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleHostEntries.length}`;
 
-  const dropboxListExtraData = `${connectionKey ?? ""}:${copiedId ?? ""}:${loadingTextId ?? ""}:${activeDownloadItemId ?? ""}:${deletingId ?? ""}:${fileTransferControlsBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleDropboxItems.length}`;
+  const dropboxListExtraData = `${connectionKey ?? ""}:${copiedId ?? ""}:${loadingTextId ?? ""}:${previewingItemId ?? ""}:${activeDownloadItemId ?? ""}:${deletingId ?? ""}:${dropboxSelectionMode ? 1 : 0}:${selectedDropboxIds.size}:${fileTransferControlsBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleDropboxItems.length}`;
 
   const downloadsListExtraData = `${openingDownloadId ?? ""}:${deletingDownloadId ?? ""}:${downloadsActionBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleDownloadedFiles.length}`;
 
@@ -398,7 +406,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           ListFooterComponent={
             <TransferListPaginationFooter
               visibleCount={visibleDropboxItems.length}
-              totalCount={items.length}
+              totalCount={filteredDropboxItems.length}
               hasMore={dropboxHasMore}
               loadingMore={false}
               isRainyWindow={isRainyWindow}
@@ -417,25 +425,47 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               connectionKey={connectionKey}
               copied={copiedId === item.id}
               loadingText={loadingTextId === item.id}
+              previewing={previewingItemId === item.id}
               downloading={activeDownloadItemId === item.id}
               deleting={deletingId === item.id}
               transferBusy={fileTransferControlsBusy}
+              selectionMode={dropboxSelectionMode}
+              selected={selectedDropboxIds.has(item.id)}
               nowMs={nowMs}
               tokens={depthTokens}
               onCopyText={(entry) => void handleCopyText(entry)}
               onPreviewText={(entry) => void handlePreviewText(entry)}
+              onPreviewMedia={(entry) => void handlePreviewMediaItem(entry)}
               onDownloadFile={(entry) => handleDownloadAndShare(entry)}
               onDelete={handleDeleteItem}
+              onToggleSelect={toggleDropboxSelection}
+              onEnterSelectionMode={enterDropboxSelectionMode}
             />
           )}
         />
       )}
 
-      <DownloadedImagePreviewModal
-        file={previewImage}
-        opening={previewImage !== null && openingDownloadId === previewImage.id}
-        onClose={() => setPreviewImage(null)}
-        onOpenOrShare={(target) => void handleOpenDownloadedFile(target)}
+      <FilePreviewModal
+        source={
+          previewMediaSource ??
+          (previewImage
+            ? ({
+                kind: "image",
+                uri: previewImage.localUri,
+                name: previewImage.name,
+                mimeType: previewImage.mimeType,
+                actionsSource: {
+                  uri: previewImage.localUri,
+                  name: previewImage.name,
+                  mimeType: previewImage.mimeType,
+                },
+              } satisfies FilePreviewSource)
+            : null)
+        }
+        onRequestClose={() => {
+          setPreviewMediaSource(null);
+          setPreviewImage(null);
+        }}
       />
 
       <TextContentPreviewModal

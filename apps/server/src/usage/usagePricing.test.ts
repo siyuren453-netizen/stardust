@@ -461,6 +461,43 @@ describe("usage pricing", () => {
   it("parses built-in fallback rates for mainstream 2026 models, 1h cache writes, fast tiers, and long-context tiers", () => {
     const table = parseRateTable(BUILTIN_FALLBACK_RATE_DOCUMENT);
 
+    expect(lookupRate(table, "claude-opus-5-6")).toMatchObject({
+      inputCostPerToken: 4e-6,
+      outputCostPerToken: 2e-5,
+      cacheReadCostPerToken: 2e-7,
+      cacheCreationCostPerToken: 5e-6,
+      cacheCreation1hCostPerToken: 8e-6,
+    });
+    expect(lookupRate(table, "claude-opus-5-6[1m]")).toEqual(lookupRate(table, "claude-opus-5-6"));
+    expect(lookupRate(table, "claude-sonnet-5-6")).toMatchObject({
+      inputCostPerToken: 2e-6,
+      outputCostPerToken: 1e-5,
+      cacheReadCostPerToken: 1e-7,
+      cacheCreationCostPerToken: 2.5e-6,
+      cacheCreation1hCostPerToken: 4e-6,
+    });
+    expect(lookupRate(table, "claude-sonnet-5-6[1m]")).toEqual(
+      lookupRate(table, "claude-sonnet-5-6"),
+    );
+
+    const sonnet56Cost = priceUsage(table, {
+      model: "claude-sonnet-5-6",
+      speed: "standard",
+      reportedCostUsd: null,
+      cacheCreation1hTokens: 200_000,
+      totals: {
+        uncachedInputTokens: 100_000,
+        cachedInputTokens: 200_000,
+        cacheCreationTokens: 500_000,
+        outputTokens: 50_000,
+        reasoningTokens: 0,
+      },
+    });
+    expect(sonnet56Cost.costUsd).toBeCloseTo(
+      100_000 * 2e-6 + 200_000 * 1e-7 + 300_000 * 2.5e-6 + 200_000 * 4e-6 + 50_000 * 1e-5,
+      12,
+    );
+
     expect(lookupRate(table, "claude-opus-5-5")).toMatchObject({
       inputCostPerToken: 4e-6,
       outputCostPerToken: 2e-5,

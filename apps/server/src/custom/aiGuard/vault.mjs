@@ -159,7 +159,7 @@ function settings(input) {
   );
   requireValid(typeof time === "string");
   requireValid(typeof url === "string" && url.length < 2048);
-  if (url || notify) {
+  if (url) {
     requireValid(
       /^https:\/\/[a-z0-9.-]+(?::\d+)?\/[^\s"\\]*$/i.test(url) && URL.canParse(url),
       "请输入有效的 HTTPS 通知地址",

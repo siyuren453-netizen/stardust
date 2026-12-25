@@ -1,4 +1,5 @@
-/* oxlint-disable t3code/no-untranslated-copy -- preserves the mobile downloaded-file actions’ Chinese copy */
+import { msg } from "gt-react-native";
+import { m } from "../i18n/messages";
 import {
   type DownloadedMobileFile,
   inferDownloadedFileMimeType,
@@ -66,7 +67,9 @@ export function createFileTransferDownloadActions({
       const error = await open();
       if (error) {
         showFeedback({ tone: "danger", message: error });
-        if (error.includes("不存在")) void refreshDownloadedFilesNow();
+        if (error.includes("不存在") || /not found|no longer exists/iu.test(error)) {
+          void refreshDownloadedFilesNow();
+        }
       }
     } finally {
       openingDownloadRef.current = false;
@@ -96,32 +99,53 @@ export function createFileTransferDownloadActions({
   const handleDeleteDownloadedFile = (file: DownloadedMobileFile) => {
     if (openingDownloadRef.current || deletingDownloadId !== null || clearingDownloads) return;
     void Haptics.selectionAsync();
-    const executeDelete = async () => {
-      setDeletingDownloadId(file.id);
-      const result = await deleteDownloadedMobileFile(file);
-      setDeletingDownloadId(null);
-      setPreviewImage((current) => (current?.id === file.id ? null : current));
-      if (result.failed) {
-        showFeedback({ tone: "danger", message: `删除「${file.name}」失败，请稍后重试。` });
-        return;
-      }
-      if (!result.deleted) {
-        await refreshDownloadedFilesNow();
-        showFeedback({ tone: "default", message: `「${file.name}」已不在本地，已刷新列表。` });
-        return;
-      }
-      setDownloadedFiles((prev) => {
-        const next = prev.filter((item) => item.id !== file.id);
-        setDownloadedTotalBytes(computeDownloadedFilesTotalBytes(next));
-        return next;
-      });
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      showFeedback({
-        tone: "default",
-        message: `已删除「${file.name}」，释放 ${formatFileTransferSize(result.freedBytes)}。`,
-      });
-    };
-    void executeDelete();
+    Dialog.confirm({
+      title: m(msg("Delete “{name}”?", { name: file.name })),
+      message: m(msg("This deletes the downloaded file from this device.")),
+      confirmText: m(msg("Delete")),
+      cancelText: m(msg("Cancel")),
+      destructive: true,
+      onConfirm: () => {
+        void (async () => {
+          setDeletingDownloadId(file.id);
+          const result = await deleteDownloadedMobileFile(file);
+          setDeletingDownloadId(null);
+          setPreviewImage((current) => (current?.id === file.id ? null : current));
+          if (result.failed) {
+            showFeedback({
+              tone: "danger",
+              message: m(msg("Could not delete “{name}”. Try again.", { name: file.name })),
+            });
+            return;
+          }
+          if (!result.deleted) {
+            await refreshDownloadedFilesNow();
+            showFeedback({
+              tone: "default",
+              message: m(
+                msg("“{name}” is no longer on this device. List refreshed.", { name: file.name }),
+              ),
+            });
+            return;
+          }
+          setDownloadedFiles((prev) => {
+            const next = prev.filter((item) => item.id !== file.id);
+            setDownloadedTotalBytes(computeDownloadedFilesTotalBytes(next));
+            return next;
+          });
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          showFeedback({
+            tone: "default",
+            message: m(
+              msg("Deleted “{name}” and freed {size}.", {
+                name: file.name,
+                size: formatFileTransferSize(result.freedBytes),
+              }),
+            ),
+          });
+        })();
+      },
+    });
   };
 
   const handleClearAllDownloads = () => {
@@ -149,8 +173,17 @@ export function createFileTransferDownloadActions({
           tone: "danger",
           message:
             result.deletedCount > 0
-              ? `已清空 ${result.deletedCount} 个文件，另有 ${result.failedCount} 个删除失败。`
-              : `清空失败，${result.failedCount} 个文件未能删除，请重试。`,
+              ? m(
+                  msg("Cleared {deleted} files; {failed} could not be deleted.", {
+                    deleted: result.deletedCount,
+                    failed: result.failedCount ?? 0,
+                  }),
+                )
+              : m(
+                  msg("Could not delete {failed} files. Try again.", {
+                    failed: result.failedCount ?? 0,
+                  }),
+                ),
         });
         return;
       }
@@ -159,18 +192,31 @@ export function createFileTransferDownloadActions({
         tone: "default",
         message:
           result.deletedCount > 0
-            ? `已清空 ${result.deletedCount} 个文件，释放 ${formatFileTransferSize(result.freedBytes)}。`
-            : "本地已下载目录已清理干净。",
+            ? m(
+                msg(
+                  "Cleared {count, plural, one {{count} file} other {{count} files}} and freed {size}.",
+                  {
+                    count: result.deletedCount,
+                    size: formatFileTransferSize(result.freedBytes),
+                  },
+                ),
+              )
+            : m(msg("Local downloads folder is already clean.")),
       });
     };
 
     Dialog.alert(
-      "清空全部已下载文件",
-      `确定要删除本机保存的全部 ${fileCount} 个文件吗？将释放 ${totalSizeLabel} 空间，此操作不可撤销。`,
+      m(msg("Clear all downloaded files")),
+      m(
+        msg(
+          "Delete all {count, plural, one {{count} file} other {{count} files}} saved on this device? This frees {size} and cannot be undone.",
+          { count: fileCount, size: totalSizeLabel },
+        ),
+      ),
       [
-        { text: "取消", style: "cancel" },
+        { text: m(msg("Cancel")), style: "cancel" },
         {
-          text: "清空全部",
+          text: m(msg("Clear all")),
           style: "destructive",
           onPress: () => {
             void executeClearAll();

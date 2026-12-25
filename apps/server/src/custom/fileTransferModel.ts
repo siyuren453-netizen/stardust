@@ -8,6 +8,8 @@ import * as Mime from "effect/http/Mime";
 
 export const FILE_TRANSFER_MAX_FILE_BYTES = 500 * 1024 * 1024;
 
+export const FILE_TRANSFER_DEFAULT_MAX_TOTAL_BYTES = 4 * 1024 ** 3;
+
 export const FILE_TRANSFER_MAX_TEXT_BYTES = 1 * 1024 * 1024;
 
 export const FILE_TRANSFER_INLINE_TEXT_MAX_BYTES = 4 * 1024;
@@ -220,6 +222,8 @@ export interface FileTransferWaitResult {
 export interface FileTransferRuntimeOptions {
   readonly maxFileBytes?: number | undefined;
   readonly maxTextBytes?: number | undefined;
+  readonly maxTotalBytes?: number | undefined;
+  readonly resolveMaxTotalBytes?: (() => Effect.Effect<number>) | undefined;
   readonly inlineTextMaxBytes?: number | undefined;
   readonly downloadTicketTtlMs?: number | undefined;
   readonly downloadTicketMaxUses?: number | undefined;
@@ -457,12 +461,26 @@ export function resolveFileMimeAndPreviewability(
 }
 
 export function formatByteLimitLabel(maxBytes: number): string {
+  const gb = maxBytes / (1024 * 1024 * 1024);
+  if (gb >= 1 && Number.isInteger(gb)) {
+    return `${gb} GB`;
+  }
+  if (gb >= 1) {
+    return `${gb.toFixed(1)} GB`;
+  }
   const mb = maxBytes / (1024 * 1024);
   if (mb >= 1 && Number.isInteger(mb)) {
     return `${mb} MB`;
   }
   if (mb >= 1) {
     return `${mb.toFixed(1)} MB`;
+  }
+  const kb = maxBytes / 1024;
+  if (kb >= 1 && Number.isInteger(kb)) {
+    return `${kb} KB`;
+  }
+  if (kb >= 1) {
+    return `${kb.toFixed(1)} KB`;
   }
   return `${maxBytes} 字节`;
 }
@@ -652,4 +670,7 @@ export type RegisterFile = (
     readonly sourceClient?: string | undefined;
     readonly sourceLabel?: string | undefined;
   },
-) => Effect.Effect<FileTransferMutationResult, FileTransferStorageError>;
+) => Effect.Effect<
+  FileTransferMutationResult,
+  FileTransferStorageError | FileTransferTooLargeError
+>;

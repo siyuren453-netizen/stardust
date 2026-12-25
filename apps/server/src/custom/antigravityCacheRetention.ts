@@ -1,3 +1,4 @@
+import { heavyStorage } from "./heavyDataDir.ts";
 import { ProviderSessionId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -281,8 +282,9 @@ export const cleanAntigravityCache = Effect.fn("RetentionMaintenance.cleanAntigr
     const cutoff = now - RETENTION_DAYS * 86_400_000;
     const deletedCutoff = now - DELETED_RETENTION_DAYS * 86_400_000;
     const summary = { conversations: 0, worktrees: 0, logs: 0, bytes: 0, failures: 0 };
+    const { location } = yield* heavyStorage(stateDir);
     const roots = yield* cacheIO(async () => {
-      const providers = NodePath.join(await NodeFSP.realpath(stateDir), "providers");
+      const providers = NodePath.join(await NodeFSP.realpath(location.activePath), "providers");
       const root = NodePath.join(providers, "antigravity");
       return (await checkedDirectory(providers))
         ? { root, profiles: await directoryEntries(root) }

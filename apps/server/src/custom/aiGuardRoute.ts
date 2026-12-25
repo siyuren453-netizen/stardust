@@ -1,4 +1,5 @@
 import { AuthEnvironmentMaintainScope, AuthProvidersManageScope } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -37,11 +38,17 @@ export const scheduler = Layer.effectDiscard(
     const config = yield* ServerConfig.ServerConfig;
     if (config.mode !== "desktop" || !config.desktopBootstrapToken) return;
     const barkPush = yield* BarkPushService.BarkPushService;
-    const tick = Effect.tryPromise({
-      try: async () => {
-        await guard().tick();
-      },
-      catch: () => "guard-unavailable" as const,
+    const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+    const sendBark = (notification: BarkPushService.BarkNotification) =>
+      runPromise(barkPush.send(notification));
+    const tick = Effect.gen(function* () {
+      const now = DateTime.toDate(yield* DateTime.now);
+      yield* Effect.tryPromise({
+        try: async () => {
+          await guard().tick(now, { sendBark });
+        },
+        catch: () => "guard-unavailable" as const,
+      });
     }).pipe(Effect.orElseSucceed(() => undefined));
     const alertBlockedExits = Effect.gen(function* () {
       const alert = yield* Effect.tryPromise({

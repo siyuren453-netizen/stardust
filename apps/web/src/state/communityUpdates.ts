@@ -8,6 +8,7 @@ import {
   communityReleaseFromTag,
   communityReleaseNumber,
   communityOfferedVersion,
+  desktopCanSelfUpdate,
   parseCommunityRelease,
   type CommunityRelease,
   type CommunityUpdateMode,
@@ -55,14 +56,23 @@ function readPreferences(): Preferences {
     return defaults;
   }
 }
+export interface BlockedCommunityInstall {
+  readonly version: string;
+  readonly warning: string;
+}
+
 interface CommunityUpdatesState extends Preferences {
   status: "idle" | "checking" | "available" | "current" | "error";
   release: CommunityRelease | null;
   error: string | null;
+  blockedInstall: BlockedCommunityInstall | null;
+  waitingForIdleInstallVersion: string | null;
   setMode: (mode: CommunityUpdateMode) => void;
   setAutomatic: (automatic: boolean) => void;
   setAutoInstall: (autoInstall: boolean) => void;
   markNotified: (tag: string) => void;
+  setBlockedInstall: (blocked: BlockedCommunityInstall | null) => void;
+  setWaitingForIdleInstallVersion: (version: string | null) => void;
   check: (manual?: boolean) => Promise<void>;
 }
 let pending: Promise<void> | null = null;
@@ -86,10 +96,15 @@ export const useCommunityUpdates = create<CommunityUpdatesState>((set, get) => {
     status: "idle",
     release: null,
     error: null,
+    blockedInstall: null,
+    waitingForIdleInstallVersion: null,
     setMode: (mode) => save({ mode, modeChosen: true }),
     setAutomatic: (automatic) => save({ automatic }),
     setAutoInstall: (autoInstall) => save({ autoInstall }),
     markNotified: (tag) => save({ notifiedTag: tag }),
+    setBlockedInstall: (blockedInstall) => set({ blockedInstall }),
+    setWaitingForIdleInstallVersion: (waitingForIdleInstallVersion) =>
+      set({ waitingForIdleInstallVersion }),
     check: (manual = false) => {
       if (pending) return pending;
       if (
@@ -101,14 +116,23 @@ export const useCommunityUpdates = create<CommunityUpdatesState>((set, get) => {
       set({ status: "checking", error: null });
       pending = (async () => {
         try {
-          if (platformProfile.isWindowsDesktop) {
-            const result = await window.desktopBridge?.checkForUpdate();
+          const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+          const initialDesktopState =
+            bridge && typeof bridge.getUpdateState === "function"
+              ? await bridge.getUpdateState().catch(() => null)
+              : null;
+          const useDesktopUpdater =
+            typeof bridge?.checkForUpdate === "function" &&
+            (desktopCanSelfUpdate(initialDesktopState) || platformProfile.isWindowsDesktop);
+          if (useDesktopUpdater) {
+            const result = await bridge.checkForUpdate();
             const state = result?.state;
             if (!state || !state.enabled || state.status === "error") {
               throw new Error(
-                state?.message
+                (state?.message
                   ? uiText(state.message)
-                  : uiText("Check GitHub Releases for Stardust updates."),
+                  : uiText("Check GitHub Releases for Stardust updates.")
+                ).replace(/\bStardust\b/g, uiText("Glimmer")),
               );
             }
             const version = communityOfferedVersion(state);

@@ -12,6 +12,7 @@ import {
   isCodexFallbackQuotaExhausted,
   isModelCapacityFailure,
   isModelFallbackTriggerFailure,
+  makeAiGuardEgressReader,
   modelFallbackCandidates,
   modelFallbackModelSelection,
   planFallbackCandidates,
@@ -19,6 +20,7 @@ import {
   providerFallbackModelSelection,
   rankCodexFallbackCandidates,
 } from "./providerFallback.ts";
+import { effectiveUsageLimitResetAt } from "./projection/ProjectionRecovery.ts";
 import * as ClaudeUsageProtection from "./ClaudeUsageProtection.ts";
 import { isAntigravityPoolExhaustion } from "../provider/acp/AntigravityTurnOutcome.ts";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -57,6 +59,7 @@ import {
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
+  isProviderAvailable,
   isProviderNativeSubagentThread,
   MessageId,
   type NodeId,
@@ -219,6 +222,7 @@ import {
   emptyProjection,
   threadShellFromProjection,
   ProjectionStoreV2,
+  type ProjectionStoreV2Error,
   type ProjectionRecordField,
   type ProjectionTimelinePage,
   type ProjectionTimelinePageOptions,
@@ -1763,6 +1767,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerRegistry = Option.getOrUndefined(
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
   );
+  const aiGuardEgress = yield* makeAiGuardEgressReader();
   const usageProtection = Option.getOrUndefined(
     yield* Effect.serviceOption(ClaudeUsageProtection.ClaudeUsageProtection),
   );
@@ -2669,13 +2674,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )
       : [];
     const now = yield* DateTime.now;
+    const nowMs = DateTime.toEpochMillis(now);
     const codexManualCandidates = settings.codexQuotaPoolEnabled
       ? manualCandidates.filter((id) =>
           providers.some((provider) => provider.instanceId === id && provider.driver === "codex"),
         )
       : [];
     const alternatives = new Set([...candidates, ...codexManualCandidates]);
-    const blockedInstanceIds =
+    const quotaPoolBlocks =
       alternatives.size === 0
         ? new Set<ProviderInstanceId>()
         : yield* projectionStore.getCodexQuotaPoolBlocks(
@@ -2690,7 +2696,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }),
             ),
           );
-    return { providers, candidates, now: DateTime.toEpochMillis(now), blockedInstanceIds };
+    const egressBlocks =
+      alternatives.size === 0
+        ? new Set<ProviderInstanceId>()
+        : yield* aiGuardEgress.blockedInstanceIds(settings, [source, ...alternatives], nowMs);
+    const blockedInstanceIds = new Set([...quotaPoolBlocks, ...egressBlocks]);
+    return { providers, candidates, now: nowMs, blockedInstanceIds };
   });
 
   const selectCodexQuotaPoolAccount = Effect.fn("Orchestrator.selectCodexQuotaPoolAccount")(
@@ -2719,6 +2730,65 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return source;
     },
   );
+
+  const selectEarlyLimitRecoverySelection = Effect.fn(
+    "Orchestrator.selectEarlyLimitRecoverySelection",
+  )(function* (
+    settings: ServerSettingsValue,
+    thread: OrchestrationV2AppThread,
+    source: ModelSelection,
+    nowMs: number,
+  ): Effect.fn.Return<ModelSelection | null, ProjectionStoreV2Error> {
+    if (providerRegistry === undefined) return null;
+    const codexCandidate = yield* selectCodexQuotaPoolAccount(settings, thread, source);
+    if (codexCandidate.instanceId !== source.instanceId) return codexCandidate;
+    if (!settings.providerFallbackEnabled) return null;
+    const providers = yield* providerRegistry.getProviders;
+    const sourceAdapter = yield* providerAdapters.get(source.instanceId).pipe(Effect.option);
+    const visited = new Set<ProviderInstanceId>([source.instanceId]);
+    const queue = [...(settings.providerFallbackChains[source.instanceId] ?? [])];
+    for (let i = 0; i < queue.length; i++) {
+      const candidateId = queue[i]!;
+      if (visited.has(candidateId)) continue;
+      visited.add(candidateId);
+      queue.push(...(settings.providerFallbackChains[candidateId] ?? []));
+      if (!resolveProjectProviderInstanceEnabled(settings, thread.projectId, candidateId)) continue;
+      const provider = providers.find((entry) => entry.instanceId === candidateId);
+      if (
+        provider === undefined ||
+        !provider.enabled ||
+        !provider.installed ||
+        provider.auth.status === "unauthenticated" ||
+        !isProviderAvailable(provider)
+      )
+        continue;
+      const metadata =
+        providerAdapters.getMetadata === undefined
+          ? undefined
+          : yield* providerAdapters
+              .getMetadata(candidateId)
+              .pipe(Effect.orElseSucceed(() => undefined));
+      if (metadata?.enabled === false) continue;
+      const adapter = yield* providerAdapters.get(candidateId).pipe(Effect.option);
+      if (Option.isNone(adapter)) continue;
+      const candidateSelection = providerFallbackModelSelection(
+        candidateId,
+        source,
+        Option.isSome(sourceAdapter) && sourceAdapter.value.driver === adapter.value.driver
+          ? adapter.value.driver
+          : undefined,
+        metadata?.models ?? provider.models,
+      );
+      if (candidateSelection === null) continue;
+      if (
+        exhaustedUsageWindow(provider, nowMs, candidateSelection.model) !== undefined ||
+        (yield* aiGuardEgress.isInstanceEgressBlocked(settings, candidateId, nowMs))
+      )
+        continue;
+      return candidateSelection;
+    }
+    return null;
+  });
 
   const fallbackCandidatesForRun = Effect.fn("Orchestrator.fallbackCandidatesForRun")(function* (
     settings: ServerSettingsValue,
@@ -5349,7 +5419,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .pipe(mapDispatchError(command));
             if (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0) {
               const projection = yield* loadProjectionForCommand(command, ["runs"], {
-                turnItemTypes: [],
+                runStatuses: ["preparing", "starting", "running", "waiting"],
               });
               if (projection.runs.some(isActiveRun)) {
                 return yield* new OrchestratorProviderSelectionBusyError({
@@ -5396,9 +5466,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.type === "thread.metadata.update" &&
         command.expectedWorktreePath === undefined &&
         command.continuation === undefined &&
-        (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
-          (run) => run.status === "starting" || run.status === "running",
-        )
+        (yield* loadProjectionForCommand(command, ["runs"], {
+          runStatuses: ["starting", "running"],
+        })).runs.some((run) => run.status === "starting" || run.status === "running")
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -5449,12 +5519,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The thread is settled. Un-settle it to resume at the reset.",
         });
       }
+      const expectedResetAt =
+        run == null
+          ? null
+          : effectiveUsageLimitResetAt(failure?.resetAt, run.completedAt ?? run.requestedAt);
       if (
         !Number.isFinite(resetMs) ||
         thread.archivedAt !== null ||
         run?.id !== command.limitRecovery.runId ||
         failure?.class !== "usage_limit" ||
-        failure.resetAt !== command.limitRecovery.resetAt ||
+        expectedResetAt !== command.limitRecovery.resetAt ||
         resetMs <= DateTime.toEpochMillis(run.completedAt ?? run.requestedAt) ||
         projection.runtimeRequests.some((request) => request.status === "pending")
       ) {
@@ -6644,42 +6718,76 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.source_point_type": command.sourcePoint.type,
     });
 
-    const sourceProjection = yield* projectionStore
-      .getThreadRecords(command.sourceThreadId, [
-        "runs",
-        ...(command.sourcePoint.type === "checkpoint" ? (["checkpoints"] as const) : []),
-        "providerThreads",
-        "providerTurns",
-        "attempts",
-      ])
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestratorProjectionError({
-              threadId: command.sourceThreadId,
-              cause,
-            }),
-        ),
-      );
+    const mapSourceProjectionError = (cause: ProjectionStoreV2Error) =>
+      new OrchestratorProjectionError({
+        threadId: command.sourceThreadId,
+        cause,
+      });
+    let sourceThread: OrchestrationV2AppThread;
+    let sourceRun: OrchestrationV2Run | null;
+    let preparingRuns: ReadonlyArray<OrchestrationV2Run> = [];
+    if (command.sourcePoint.type === "run") {
+      const targetRunId = command.sourcePoint.runId;
+      const head = yield* projectionStore
+        .getThreadRecords(command.sourceThreadId, ["runs"], {
+          runIds: [targetRunId],
+        })
+        .pipe(Effect.mapError(mapSourceProjectionError));
+      sourceThread = head.thread;
+      sourceRun = head.runs.find((run) => run.id === targetRunId) ?? null;
+    } else if (command.sourcePoint.type === "checkpoint") {
+      const targetCheckpointId = command.sourcePoint.checkpointId;
+      const head = yield* projectionStore
+        .getThreadRecords(command.sourceThreadId, ["checkpoints"])
+        .pipe(Effect.mapError(mapSourceProjectionError));
+      sourceThread = head.thread;
+      const checkpoint = head.checkpoints.find((candidate) => candidate.id === targetCheckpointId);
+      sourceRun =
+        checkpoint?.runId === null || checkpoint === undefined
+          ? null
+          : ((yield* projectionStore
+              .getThreadRecords(command.sourceThreadId, ["runs"], {
+                runIds: [checkpoint.runId],
+              })
+              .pipe(Effect.mapError(mapSourceProjectionError))).runs[0] ?? null);
+    } else {
+      const head = yield* projectionStore
+        .getThreadRecords(command.sourceThreadId, ["runs"], {
+          latestRunLimit: 5,
+          ...(command.sideChat === true ? { runStatuses: ["preparing"] } : {}),
+        })
+        .pipe(Effect.mapError(mapSourceProjectionError));
+      sourceThread = head.thread;
+      preparingRuns = command.sideChat === true ? head.runs : [];
+      sourceRun = latestStableRun({ runs: head.runs });
+      if (sourceRun === null && head.runs.length >= 5) {
+        const allRuns = yield* projectionStore
+          .getThreadRecords(command.sourceThreadId, ["runs"])
+          .pipe(Effect.mapError(mapSourceProjectionError));
+        sourceRun = latestStableRun(allRuns);
+      }
+    }
     // Read under the source's lock; validate the modes copied here, not an earlier read.
-    yield* refuseAboveDispatchModeLimit(command, command.sourceThreadId, sourceProjection.thread);
-    if (sourceProjection.thread.deletedAt !== null) {
+    yield* refuseAboveDispatchModeLimit(command, command.sourceThreadId, sourceThread);
+    if (sourceThread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
         cause: `Thread ${command.sourceThreadId} was deleted.`,
       });
     }
+    if (command.sideChat === true && command.sourcePoint.type !== "latest_stable") {
+      preparingRuns = (yield* projectionStore
+        .getThreadRecords(command.sourceThreadId, ["runs"], { runStatuses: ["preparing"] })
+        .pipe(Effect.mapError(mapSourceProjectionError))).runs;
+    }
     if (
       command.sideChat === true &&
-      (orchestrationV2WorktreePending(
-        sourceProjection.thread.worktreePath,
-        sourceProjection.runs,
-      ) ||
+      (orchestrationV2WorktreePending(sourceThread.worktreePath, preparingRuns) ||
         (yield* worktreeSetupTracker.workspaceIsHeld(command.sourceThreadId)))
     ) {
       const workspaceStatus =
-        sourceProjection.thread.worktreePath === null
+        sourceThread.worktreePath === null
           ? "has no worktree yet"
           : "is still preparing its worktree";
       return yield* new OrchestratorDispatchError({
@@ -6694,8 +6802,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.targetThreadId,
       });
     }
-
-    const sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);
 
     // A side chat may open during the parent's first turn; it starts from a digest instead.
     if (
@@ -6715,6 +6821,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: forkableSourceRunStatusError(sourceRun),
       });
     }
+    const runRecords =
+      sourceRun === null
+        ? { providerThreads: [], providerTurns: [], attempts: [] }
+        : yield* projectionStore
+            .getThreadRecords(
+              command.sourceThreadId,
+              ["providerThreads", "providerTurns", "attempts"],
+              {
+                providerThreadIds:
+                  sourceRun.providerThreadId === null ? [] : [sourceRun.providerThreadId],
+                attemptIds: sourceRun.activeAttemptId === null ? [] : [sourceRun.activeAttemptId],
+                providerTurnAttemptIds:
+                  sourceRun.activeAttemptId === null ? [] : [sourceRun.activeAttemptId],
+              },
+            )
+            .pipe(Effect.mapError(mapSourceProjectionError));
+    const attemptTurnId = runRecords.attempts.find(
+      (candidate) => candidate.id === sourceRun?.activeAttemptId,
+    )?.providerTurnId;
+    const steeredTurns =
+      sourceRun === null ||
+      attemptTurnId == null ||
+      runRecords.providerTurns.some((turn) => turn.runAttemptId === sourceRun.activeAttemptId)
+        ? []
+        : (yield* projectionStore
+            .getThreadRecords(command.sourceThreadId, ["providerTurns"], {
+              providerTurnIds: [attemptTurnId],
+            })
+            .pipe(Effect.mapError(mapSourceProjectionError))).providerTurns;
+    const sourceProjection = {
+      thread: sourceThread,
+      providerThreads: runRecords.providerThreads,
+      providerTurns: [...runRecords.providerTurns, ...steeredTurns],
+      attempts: runRecords.attempts,
+    };
     const sourceProviderThread =
       sourceRun === null ? undefined : providerThreadForRun(sourceProjection, sourceRun);
     const now = command.createdAt ?? (yield* DateTime.now);
@@ -7984,11 +8125,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )
     )
       return;
+    let earlyLimitRecoverySelection: ModelSelection | null = null;
     if (command.usageLimitContinuationOfRunId !== undefined) {
       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
       const failure = latestRootProviderFailure(run, projection.turnItems);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
+      const expectedResetAt =
+        run == null
+          ? null
+          : effectiveUsageLimitResetAt(failure?.resetAt, run.completedAt ?? run.requestedAt);
+      const resetMs = recovery != null ? Date.parse(recovery.resetAt) : Number.NaN;
+      const resetPassed = Number.isFinite(resetMs) && resetMs <= nowMs;
+      const snoozedUntilMs =
+        projection.thread.snoozedUntil != null
+          ? DateTime.toEpochMillis(projection.thread.snoozedUntil)
+          : null;
+      const autoSnoozedForLimit =
+        recovery?.snooze === true && snoozedUntilMs !== null && snoozedUntilMs === resetMs;
+      if (
+        !resetPassed &&
+        run?.id === command.usageLimitContinuationOfRunId &&
+        failure?.class === "usage_limit" &&
+        recovery?.autoResume === true &&
+        recovery.runId === run.id &&
+        recovery.resetAt === expectedResetAt &&
+        providerRegistry !== undefined
+      ) {
+        const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+        earlyLimitRecoverySelection = yield* selectEarlyLimitRecoverySelection(
+          settings,
+          projection.thread,
+          command.modelSelection ?? projection.thread.modelSelection,
+          nowMs,
+        ).pipe(mapDispatchError(command));
+      }
+      const earlyWakeAllowed = earlyLimitRecoverySelection !== null;
+      const blockedBySnooze =
+        snoozedUntilMs !== null &&
+        snoozedUntilMs > nowMs &&
+        !(earlyWakeAllowed && autoSnoozedForLimit);
       if (
         run?.id !== command.usageLimitContinuationOfRunId ||
         failure?.class !== "usage_limit" ||
@@ -7996,15 +8173,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !recovery?.autoResume ||
         recovery.requestId !== command.usageLimitRecoveryRequestId ||
         recovery.runId !== run.id ||
-        recovery.resetAt !== failure.resetAt ||
-        Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now) ||
+        recovery.resetAt !== expectedResetAt ||
+        (!resetPassed && !earlyWakeAllowed) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
         projection.thread.providerInstanceId !== run.providerInstanceId ||
         projection.runtimeRequests.some((request) => request.status === "pending") ||
-        (projection.thread.snoozedUntil != null &&
-          DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now))
+        blockedBySnooze
       ) {
         yield* emit(
           events,
@@ -8018,8 +8194,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(recovery?.autoResume &&
             recovery.requestId === command.usageLimitRecoveryRequestId &&
             recovery.runId === command.usageLimitContinuationOfRunId &&
-            projection.thread.snoozedUntil != null &&
-            DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now)
+            blockedBySnooze
               ? { limitRecovery: { ...recovery, requestId: command.commandId } }
               : {}),
           },
@@ -9203,7 +9378,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerRegistry !== undefined
         ? yield* serverSettings.getSettings.pipe(mapDispatchError(command))
         : undefined;
-    if (quotaPoolSettings !== undefined) {
+    if (earlyLimitRecoverySelection !== null) {
+      modelSelection = earlyLimitRecoverySelection;
+      if (
+        modelSelection.instanceId !== requestedSelection.instanceId &&
+        activeProviderThread !== undefined
+      ) {
+        projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+      }
+    } else if (quotaPoolSettings !== undefined) {
       modelSelection = yield* selectCodexQuotaPoolAccount(
         quotaPoolSettings,
         projection.thread,
@@ -11652,7 +11835,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
     const { subagents } = yield* projectionStore
-      .getThreadRecords(command.parentThreadId, ["subagents"])
+      .getThreadRecords(command.parentThreadId, ["subagents"], {
+        subagentIds: [command.taskId],
+      })
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
@@ -14412,15 +14597,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })
         .pipe(mapDispatchError(input.command));
       const failure = latestRootProviderFailure(latest, turnItems);
+      const effectiveResetAt =
+        failure?.class === "usage_limit"
+          ? effectiveUsageLimitResetAt(failure.resetAt, latest.completedAt ?? latest.requestedAt)
+          : null;
       if (
-        failure?.class === "usage_limit" &&
-        failure.resetAt != null &&
-        Number.isFinite(Date.parse(failure.resetAt)) &&
-        (recovery?.runId !== latest.id || recovery.resetAt !== failure.resetAt)
+        effectiveResetAt != null &&
+        Number.isFinite(Date.parse(effectiveResetAt)) &&
+        (recovery?.runId !== latest.id || recovery.resetAt !== effectiveResetAt)
       ) {
         recovery = {
           runId: latest.id,
-          resetAt: failure.resetAt,
+          resetAt: effectiveResetAt,
           autoResume: false,
           snooze: false,
         };
@@ -14732,12 +14920,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    const projection = yield* loadProjectionForCommand(command, [
-      "runs",
-      "subagents",
-      "providerThreads",
-      "providerTurns",
-    ]);
+    const projection = yield* loadProjectionForCommand(command, ["runs", "subagents"], {
+      runIds: [command.runId],
+      subagentIds: [command.subagentId],
+    });
     const run = projection.runs.find((candidate) => candidate.id === command.runId);
     const subagent = projection.subagents.find((candidate) => candidate.id === command.subagentId);
     // User Stop cancels app-owned tasks with no bound child run unless they are the child's
@@ -14766,9 +14952,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )
         return;
       const records = yield* loadProjectionForCommand(command, ["nodes", "turnItems"], {
+        nodeIds: [subagent.id],
+        turnItemNodeIds: [subagent.id],
         turnItemTypes: ["subagent"],
-        turnItemRunIds: [subagent.runId],
-        omitSettledLeafNodes: true,
       });
       const now = yield* DateTime.now;
       return yield* writeAppOwnedTask({
@@ -14795,10 +14981,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (!["pending", "running", "waiting"].includes(subagent.status)) return;
-    const providerThread = projection.providerThreads.find(
+    const providerRecords =
+      run?.providerThreadId == null
+        ? { providerThreads: [], providerTurns: [] }
+        : yield* loadProjectionForCommand(command, ["providerThreads", "providerTurns"], {
+            providerThreadIds: [run.providerThreadId],
+            providerTurnThreadIds: [run.providerThreadId],
+          });
+    const providerThread = providerRecords.providerThreads.find(
       (candidate) => candidate.id === run?.providerThreadId,
     );
-    const providerTurn = projection.providerTurns.findLast(
+    const providerTurn = providerRecords.providerTurns.findLast(
       (candidate) => candidate.providerThreadId === providerThread?.id,
     );
     if (
@@ -14851,14 +15044,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    const projection = yield* loadProjectionForCommand(
+    const baseProjection = yield* loadProjectionForCommand(
       command,
       [
         "runs",
         "nodes",
         "providerThreads",
         "providerTurns",
-        "messages",
         "attempts",
         "turnItems",
         "subagents",
@@ -14875,11 +15067,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           "reasoning",
         ],
         turnItemStatuses: ["pending", "running", "waiting"],
+        runtimeRequestStatuses: ["pending"],
+        omitSettledSubagentRecords: true,
         // Stop reads root nodes and ends open ones; a settled leaf has nothing left to end.
         omitSettledLeafNodes: true,
       },
     );
-    const run = projection.runs.find((candidate) => candidate.id === command.runId);
+    const run = baseProjection.runs.find((candidate) => candidate.id === command.runId);
+    const runMessages =
+      run === undefined
+        ? []
+        : (yield* loadProjectionForCommand(command, ["messages"], {
+            messageRunIds: [run.id],
+          })).messages;
+    const missingUserMessage =
+      run === undefined || runMessages.some((message) => message.id === run.userMessageId)
+        ? []
+        : [
+            ...(yield* projectionStore
+              .getMessagesById(command.threadId, [run.userMessageId])
+              .pipe(mapDispatchError(command))).values(),
+          ];
+    const projection = {
+      ...baseProjection,
+      messages: [...runMessages, ...missingUserMessage],
+    };
     const rootNode =
       run?.rootNodeId === null
         ? undefined
@@ -15322,7 +15534,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ProjectionRecords<"runs" | "providerThreads" | "runtimeRequests" | "turnItems"> | null
       >();
       const idleChildren = new Map<ThreadId, boolean>();
-      let nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
       for (const recorded of projection.subagents) {
         const updated = pending.findLast(
           (event) => event.type === "subagent.updated" && event.payload.id === recorded.id,
@@ -15344,6 +15555,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 {
                   turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
                   turnItemStatuses: ["pending", "running", "waiting"],
+                  runtimeRequestStatuses: ["pending"],
+                  omitSettledSubagentRecords: true,
                 },
               )
               .pipe(
@@ -15378,7 +15591,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (!idle) continue;
         // Stop can cancel an idle orphan without guessing which completed run owned its result.
         const now = yield* DateTime.now;
-        nodes ??= (yield* projectionStore.getThreadRecords(command.threadId, ["nodes"])).nodes;
+        const { nodes } = yield* projectionStore.getThreadRecords(command.threadId, ["nodes"], {
+          nodeIds: [task.id],
+        });
         yield* writeAppOwnedTask({
           command,
           events,
@@ -15478,6 +15693,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .getThreadRecords(command.threadId, ["runs", "providerThreads", "turnItems", "subagents"], {
         turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
         turnItemStatuses: ["pending", "running", "waiting"],
+        omitSettledSubagentRecords: true,
       })
       .pipe(
         Effect.mapError(
@@ -15565,7 +15781,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (staleNative.length > 0) {
       const { nodes } = yield* projectionStore
-        .getThreadRecords(command.threadId, ["nodes"])
+        .getThreadRecords(command.threadId, ["nodes"], {
+          nodeIds: staleNative.map((subagent) => subagent.id),
+        })
         .pipe(mapDispatchError(command));
       const threadProjection = {
         nodes,
@@ -16610,17 +16828,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     // Callers hold the parent lock; dismiss takes the child lock, as follow-up intake does.
-    const { runtimeRequests } = yield* projectionStore.getThreadRecords(childThreadId, [
-      "runtimeRequests",
-    ]);
+    const { runtimeRequests } = yield* projectionStore.getThreadRecords(
+      childThreadId,
+      ["runtimeRequests"],
+      { runtimeRequestStatuses: ["pending"] },
+    );
     const pendingQuestions = runtimeRequests.filter(
-      (request) =>
-        request.status === "pending" &&
-        request.kind === "user_input" &&
-        request.responseCapability.type === "message",
+      (request) => request.kind === "user_input" && request.responseCapability.type === "message",
     );
     if (pendingQuestions.length === 0) return;
-    const { nodes } = yield* projectionStore.getThreadRecords(childThreadId, ["nodes"]);
+    const { nodes } = yield* projectionStore.getThreadRecords(childThreadId, ["nodes"], {
+      nodeIds: pendingQuestions.map((request) => request.nodeId),
+    });
     const resultRunIds = new Set<RunId>();
     let run: OrchestrationV2Run | undefined = resultRun;
     while (run !== undefined && !resultRunIds.has(run.id)) {
@@ -17939,19 +18158,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               metadata?.models,
             );
       if (modelSelection === null) continue;
-      if (adapter.value.driver === "antigravity" && providerRegistry !== undefined) {
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      if (providerRegistry !== undefined) {
         const provider = (yield* providerRegistry.getProviders).find(
           ({ instanceId }) => instanceId === modelSelection.instanceId,
         );
-        if (
-          exhaustedUsageWindow(
-            provider,
-            DateTime.toEpochMillis(yield* DateTime.now),
-            modelSelection.model,
-          )
-        ) {
+        if (exhaustedUsageWindow(provider, nowMs, modelSelection.model)) {
           continue;
         }
+      }
+      if (
+        yield* aiGuardEgress.isInstanceEgressBlocked(settings, modelSelection.instanceId, nowMs)
+      ) {
+        continue;
       }
       if (
         attemptedTargets.has(fallbackTargetKey(modelSelection.instanceId, modelSelection.model))

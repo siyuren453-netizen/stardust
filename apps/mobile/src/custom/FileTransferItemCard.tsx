@@ -6,6 +6,7 @@ import { Image } from "expo-image";
 import { useState, useEffect } from "react";
 import { View, Pressable, StyleSheet } from "react-native";
 import Svg, { Path, Rect } from "react-native-svg";
+import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
@@ -18,6 +19,7 @@ import {
   formatFileTransferSize,
   formatFileTransferExpiry,
 } from "./fileTransfer";
+import { isDropboxItemPreviewableMedia } from "./fileTransferScreenPresentation";
 import { isSensitiveTransferText, summarizeTransferTextTitle } from "./fileTransferSensitiveText";
 
 function TransferImageThumbnail(props: {
@@ -233,20 +235,27 @@ export function TransferItemCard(props: {
   readonly connectionKey: string | null;
   readonly copied: boolean;
   readonly loadingText: boolean;
+  readonly previewing?: boolean;
   readonly downloading: boolean;
   readonly deleting: boolean;
   readonly transferBusy: boolean;
+  readonly selectionMode?: boolean;
+  readonly selected?: boolean;
   readonly nowMs: number;
   readonly tokens: GlimmerDepthTokens;
   readonly onCopyText: (item: FileTransferItem) => void;
   readonly onPreviewText: (item: FileTransferItem) => void;
+  readonly onPreviewMedia?: (item: FileTransferItem) => void;
   readonly onDownloadFile: (item: FileTransferItem) => void;
   readonly onDelete: (item: FileTransferItem) => void;
+  readonly onToggleSelect?: (item: FileTransferItem) => void;
+  readonly onEnterSelectionMode?: (item: FileTransferItem) => void;
 }) {
   const gt = useGT();
   const { tokens } = props;
   const { item } = props;
   const text = item.kind === "text";
+  const previewableMedia = isDropboxItemPreviewableMedia(item) !== null;
   const rawText = item.textContent ?? item.textPreview ?? item.name;
   const sensitive = text && isSensitiveTransferText(rawText);
   const titleText = text
@@ -286,12 +295,29 @@ export function TransferItemCard(props: {
       : isAndroidApkFile(item.name)
         ? gt("Install")
         : gt("Save");
-  const busy = text ? props.loadingText : props.transferBusy;
+  const rowBusy = text ? props.loadingText : props.previewing === true;
+  const actionBusy = text ? props.loadingText : props.downloading;
+
+  const handleRowPress = () => {
+    if (props.selectionMode) {
+      props.onToggleSelect?.(item);
+      return;
+    }
+    if (text) {
+      props.onPreviewText(item);
+      return;
+    }
+    if (previewableMedia && props.onPreviewMedia) {
+      props.onPreviewMedia(item);
+      return;
+    }
+    props.onDownloadFile(item);
+  };
 
   return (
     <View
       style={{
-        backgroundColor: tokens.surfaceCard,
+        backgroundColor: props.selected ? tokens.accentSoft : tokens.surfaceCard,
         paddingHorizontal: 13,
         borderTopLeftRadius: props.isFirst ? 18 : 0,
         borderTopRightRadius: props.isFirst ? 18 : 0,
@@ -312,21 +338,28 @@ export function TransferItemCard(props: {
         }}
       >
         <Menu
-          shouldOpenOnLongPress
+          shouldOpenOnLongPress={!props.selectionMode}
           style={{ flex: 1, minWidth: 0 }}
           actions={[
             ...(text ? [{ id: "preview", title: gt("Full text") }] : []),
+            ...(previewableMedia && props.onPreviewMedia
+              ? [{ id: "preview-media", title: gt("Preview") }]
+              : []),
+            ...(props.onEnterSelectionMode ? [{ id: "select", title: gt("Select") }] : []),
             { id: "delete", title: gt("Delete"), attributes: { destructive: true } },
           ]}
           onPressAction={({ nativeEvent }) => {
             if (nativeEvent.event === "preview") props.onPreviewText(item);
+            if (nativeEvent.event === "preview-media") props.onPreviewMedia?.(item);
+            if (nativeEvent.event === "select") props.onEnterSelectionMode?.(item);
             if (nativeEvent.event === "delete") props.onDelete(item);
           }}
         >
           <Pressable
             accessibilityRole="button"
-            disabled={props.deleting || busy}
-            onPress={() => (text ? props.onPreviewText(item) : props.onDownloadFile(item))}
+            accessibilityState={props.selectionMode ? { selected: props.selected } : undefined}
+            disabled={props.deleting || rowBusy}
+            onPress={handleRowPress}
             style={{
               minHeight: 44,
               flexDirection: "row",
@@ -335,7 +368,28 @@ export function TransferItemCard(props: {
               minWidth: 0,
             }}
           >
-            {item.isImage ? (
+            {props.selectionMode ? (
+              <SymbolView
+                name={props.selected ? "checkmark.circle.fill" : "circle"}
+                size={20}
+                tintColor={props.selected ? tokens.accentText : tokens.t3}
+              />
+            ) : null}
+            {props.previewing ? (
+              <View
+                style={{
+                  width: item.isImage ? 52 : 34,
+                  height: item.isImage ? 52 : 34,
+                  borderRadius: item.isImage ? 12 : 9,
+                  backgroundColor: tokens.surfaceSubtle,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <AppActivityIndicator size="small" color={tokens.t2} />
+              </View>
+            ) : item.isImage ? (
               <TransferImageThumbnail
                 connection={props.connection}
                 connectionKey={props.connectionKey}
@@ -395,37 +449,39 @@ export function TransferItemCard(props: {
           </Pressable>
         </Menu>
 
-        <Pressable
-          accessibilityRole="button"
-          disabled={props.deleting || busy}
-          accessibilityState={{
-            disabled: props.deleting || busy,
-            busy: props.loadingText || props.downloading,
-          }}
-          onPress={() => (text ? props.onCopyText(item) : props.onDownloadFile(item))}
-          hitSlop={4}
-          style={({ pressed }) => ({
-            minHeight: 44,
-            paddingHorizontal: 11,
-            borderRadius: 9999,
-            backgroundColor: tokens.surfaceSubtle,
-            alignItems: "center",
-            justifyContent: "center",
-            maxWidth: "42%",
-            opacity:
-              (props.deleting || busy) && !props.downloading && !props.loadingText
-                ? 0.5
-                : pressed
-                  ? 0.72
-                  : 1,
-          })}
-        >
-          <AppText
-            style={{ fontSize: 15, fontWeight: "500", color: tokens.t1, textAlign: "center" }}
+        {!props.selectionMode ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={props.deleting || actionBusy}
+            accessibilityState={{
+              disabled: props.deleting || actionBusy,
+              busy: props.loadingText || props.downloading,
+            }}
+            onPress={() => (text ? props.onCopyText(item) : props.onDownloadFile(item))}
+            hitSlop={4}
+            style={({ pressed }) => ({
+              minHeight: 44,
+              paddingHorizontal: 11,
+              borderRadius: 9999,
+              backgroundColor: tokens.surfaceSubtle,
+              alignItems: "center",
+              justifyContent: "center",
+              maxWidth: "42%",
+              opacity:
+                (props.deleting || actionBusy) && !props.downloading && !props.loadingText
+                  ? 0.5
+                  : pressed
+                    ? 0.72
+                    : 1,
+            })}
           >
-            {action}
-          </AppText>
-        </Pressable>
+            <AppText
+              style={{ fontSize: 15, fontWeight: "500", color: tokens.t1, textAlign: "center" }}
+            >
+              {action}
+            </AppText>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );

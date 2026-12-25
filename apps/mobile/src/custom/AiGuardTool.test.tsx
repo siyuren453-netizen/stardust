@@ -13,6 +13,7 @@ const probe = vi.hoisted(() => ({
   pick: vi.fn(),
   read: vi.fn(),
   clean: vi.fn(),
+  preparedAvailable: true,
   connection: { id: "mac", httpBaseUrl: "https://mac.example.org" },
 }));
 vi.mock("gt-react-native", async (importOriginal) => {
@@ -133,20 +134,29 @@ vi.mock("../components/ui/AppText", () => ({
     secureTextEntry,
     value,
     onChangeText,
+    testID,
+    placeholder,
+    accessibilityLabel,
   }: {
     autoComplete?: string;
     autoFocus?: boolean;
-    secureTextEntry: boolean;
+    secureTextEntry?: boolean;
     value: string;
     onChangeText: (s: string) => void;
+    testID?: string;
+    placeholder?: string;
+    accessibilityLabel?: string;
   }) => (
     <input
+      data-testid={testID}
+      placeholder={placeholder}
+      aria-label={accessibilityLabel}
       autoComplete={autoComplete}
       data-focused={autoFocus}
       type={secureTextEntry ? "password" : "text"}
       value={value}
+      onChange={(e) => onChangeText(e.currentTarget.value)}
       onInput={(e) => onChangeText(e.currentTarget.value)}
-      readOnly
     />
   ),
 }));
@@ -230,8 +240,13 @@ vi.mock("../lib/useTabScreenActive", () => ({
   useTabScreenActive: () => use(NativeWorkspaceTabActivityContext)?.isActive() ?? true,
 }));
 vi.mock("../lib/useGlimmerDepthTokens", () => ({ useGlimmerDepthTokens: () => ({}) }));
-vi.mock("../state/session", () => ({ usePreparedConnection: () => Option.some(probe.connection) }));
-vi.mock("./customApiClient", () => ({ resolveMobileCustomApiConnection: () => probe.connection }));
+vi.mock("../state/session", () => ({
+  usePreparedConnection: () =>
+    probe.preparedAvailable ? Option.some(probe.connection) : Option.none(),
+}));
+vi.mock("./customApiClient", () => ({
+  resolveMobileCustomApiConnection: (prepared: unknown) => (prepared ? probe.connection : null),
+}));
 vi.mock("./customHttp", () => ({ fetchCustomApi: probe.call }));
 
 function status(used: number, label = "") {
@@ -1431,6 +1446,99 @@ it("does not send chosen credentials to a cleartext remote or a newly selected c
   } finally {
     await act(async () => root.unmount());
     probe.connection = initial;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the last guard snapshot during a temporary reconnect drop and searches LoginVault", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const multiStatus = {
+    ok: true,
+    json: async () => ({
+      guards: [],
+      gateway: true,
+      config: {},
+      busy: false,
+      history: [],
+      codes: [
+        {
+          id: "rec-alpha",
+          label: "Alpha Codex",
+          account: "alpha",
+          loginHint: "al•••@example.com",
+          hasOtp: true,
+          hasPassword: true,
+        },
+        {
+          id: "rec-beta",
+          label: "Beta Claude",
+          account: "beta",
+          loginHint: "be•••@example.com",
+          hasOtp: false,
+          hasPassword: true,
+        },
+      ],
+      notes: {},
+      accounts: [
+        {
+          provider: "codex",
+          id: "alpha",
+          ref: "alpha",
+          name: "alpha",
+          state: "运行中",
+          week: { used: 25 },
+        },
+      ],
+    }),
+  };
+  probe.preparedAvailable = true;
+  probe.call.mockReset().mockResolvedValueOnce(multiStatus).mockResolvedValueOnce(status(10));
+  const renderGuard = () =>
+    act(async () =>
+      root.render(
+        <NativeWorkspaceTabActivityContext value={{ active: true, isActive: () => true }}>
+          <AiGuardTool />
+        </NativeWorkspaceTabActivityContext>,
+      ),
+    );
+  try {
+    await renderGuard();
+    expect(el.textContent).toContain("75%");
+    expect(el.textContent).toContain("alpha");
+
+    // Simulate temporary disconnect while reconnecting: last snapshot must stay mounted.
+    probe.preparedAvailable = false;
+    await renderGuard();
+    expect(el.textContent).toContain("75%");
+    expect(el.textContent).toContain("alpha");
+
+    // Search inside Password vault.
+    await act(async () =>
+      Array.from(el.querySelectorAll<HTMLButtonElement>("nav button"))
+        .find((button) => button.textContent === "密码库")
+        ?.click(),
+    );
+    expect(el.textContent).toContain("Alpha Codex");
+    expect(el.textContent).toContain("Beta Claude");
+    const searchInput = el.querySelector<HTMLInputElement>('[data-testid="guard-login-search"]')!;
+    expect(searchInput).toBeTruthy();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(searchInput, "beta");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(el.textContent).toContain("Beta Claude");
+    expect(el.textContent).not.toContain("Alpha Codex");
+
+    // Connection returns: refreshes in place without resetting state.
+    probe.preparedAvailable = true;
+    await renderGuard();
+    expect(probe.call).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    probe.preparedAvailable = true;
     vi.unstubAllGlobals();
   }
 });

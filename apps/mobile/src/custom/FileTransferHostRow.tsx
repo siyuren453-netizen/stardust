@@ -1,5 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
-
+import { useGT } from "gt-react-native";
 import { Pressable, View, StyleSheet } from "react-native";
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
@@ -18,16 +17,21 @@ export function HostFsEntryRow(props: {
   readonly onOpenFolder: (entry: HostFsEntry) => void;
   readonly onDownloadFile: (entry: HostFsEntry) => void;
 }) {
+  const gt = useGT();
   const { entry } = props;
   const isDir = entry.kind === "directory";
-  const disabled = !isDir && props.transferBusy;
+  const disabled = !isDir && props.downloading;
   const modifiedLabel = formatHostFsModifiedTime(entry.mtimeMs, props.nowMs);
   const iconName = hostEntryIconName(entry);
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={isDir ? `打开文件夹 ${entry.name}` : `下载并保存 ${entry.name}`}
+      accessibilityLabel={
+        isDir
+          ? gt("Open folder {name}", { name: entry.name })
+          : gt("Download and save {name}", { name: entry.name })
+      }
       disabled={disabled}
       accessibilityState={{ disabled, busy: props.downloading }}
       onPress={() => {
@@ -62,7 +66,7 @@ export function HostFsEntryRow(props: {
         </AppText>
         <View className="flex-row flex-wrap items-center gap-x-2">
           <AppText textRole="caption" className="tabular-nums text-foreground-muted">
-            {isDir ? "文件夹" : formatFileTransferSize(entry.size)}
+            {isDir ? gt("Folder") : formatFileTransferSize(entry.size)}
           </AppText>
           {modifiedLabel.length > 0 ? (
             <AppText textRole="caption" className="tabular-nums text-foreground-tertiary">

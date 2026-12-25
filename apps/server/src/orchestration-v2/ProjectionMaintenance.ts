@@ -244,6 +244,91 @@ export const pruneCompletedTurnItemHistory = Effect.fn(
   ),
 );
 
+const LEAF_NODE_RETENTION = Duration.days(30);
+const OBSOLETE_ROW_BATCH_SIZE = 500;
+
+// Snapshots already omit settled leaves of settled runs, so only their rows go. A retried run
+// resolves attempts through each item's node, and live requests and provider threads point at one.
+const prunableLeaf = (sql: SqlClient.SqlClient, cutoff: string) => sql`
+  node.kind IN ('tool_call', 'assistant_message', 'reasoning')
+  AND node.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+  AND node.node_id <> node.root_node_id
+  AND EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_runs AS run
+    WHERE run.run_id = node.run_id AND run.thread_id = node.thread_id
+      AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+      AND run.completed_at < ${cutoff}
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_nodes AS child WHERE child.parent_node_id = node.node_id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_run_attempts AS attempt
+    WHERE attempt.run_id = node.run_id LIMIT 1 OFFSET 1
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_run_attempts AS attempt
+    WHERE attempt.run_id = node.run_id AND attempt.root_node_id = node.node_id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_provider_threads AS owner
+    WHERE owner.owner_node_id = node.node_id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+    WHERE request.thread_id = node.thread_id AND request.status = 'pending'
+      AND (request.node_id = node.node_id OR request.runtime_request_id = node.runtime_request_id)
+  )
+`;
+
+const pruneTerminalLeaves = Effect.fn("ProjectionMaintenance.pruneTerminalLeaves")(function* (
+  sql: SqlClient.SqlClient,
+  cutoff: string,
+  betweenPages: Effect.Effect<void>,
+) {
+  let cursor = 0;
+  let deleted = 0;
+  for (;;) {
+    const candidates = yield* sql<{ readonly rowid: number }>`
+      SELECT node.rowid FROM orchestration_v2_projection_nodes AS node
+      WHERE node.rowid > ${cursor} AND ${prunableLeaf(sql, cutoff)}
+      ORDER BY node.rowid LIMIT ${PURGE_BATCH_SIZE}
+    `.pipe(NodeSqliteClient.readOnly);
+    if (candidates.length === 0) return deleted;
+    cursor = candidates.at(-1)!.rowid;
+    const removed = yield* sql<{ readonly rowid: number }>`
+      DELETE FROM orchestration_v2_projection_nodes AS node
+      WHERE node.rowid IN ${sql.in(candidates.map((row) => row.rowid))}
+        AND ${prunableLeaf(sql, cutoff)}
+      RETURNING rowid
+    `;
+    deleted += removed.length;
+    yield* Effect.yieldNow;
+    yield* betweenPages;
+    if (candidates.length < PURGE_BATCH_SIZE) return deleted;
+  }
+});
+
+// Migration 055 imported these v2 tables into orchestration_events; nothing writes them since.
+const dropObsoleteRows = Effect.fn("ProjectionMaintenance.dropObsoleteRows")(function* (
+  sql: SqlClient.SqlClient,
+  table: "orchestration_v2_events" | "orchestration_v2_command_receipts",
+  betweenPages: Effect.Effect<void>,
+) {
+  let deleted = 0;
+  for (;;) {
+    const rows = yield* sql`
+      DELETE FROM ${sql(table)}
+      WHERE rowid IN (SELECT rowid FROM ${sql(table)} LIMIT ${OBSOLETE_ROW_BATCH_SIZE})
+      RETURNING 1 AS deleted
+    `;
+    deleted += rows.length;
+    if (rows.length < OBSOLETE_ROW_BATCH_SIZE) return deleted;
+    yield* Effect.yieldNow;
+    yield* betweenPages;
+  }
+});
+
 export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlClient> = Layer.effect(
   ProjectionMaintenanceV2,
   Effect.gen(function* () {
@@ -742,15 +827,34 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         );
         deletedEventCount += legacy.deletedEventCount;
 
+        const obsoleteEvents = yield* dropObsoleteRows(
+          sql,
+          "orchestration_v2_events",
+          betweenPages,
+        );
+        const obsoleteReceipts = yield* dropObsoleteRows(
+          sql,
+          "orchestration_v2_command_receipts",
+          betweenPages,
+        );
+        const leaves = yield* pruneTerminalLeaves(
+          sql,
+          DateTime.formatIso(
+            DateTime.makeUnsafe(
+              DateTime.toEpochMillis(now) - Duration.toMillis(LEAF_NODE_RETENTION),
+            ),
+          ),
+          betweenPages,
+        );
         const freelistRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
         const pageSizeRows = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
         const reclaimableBytes =
           (freelistRows[0]?.freelist_count ?? 0) * (pageSizeRows[0]?.page_size ?? 0);
 
         return {
-          deletedEventCount,
-          deletedReceiptCount: legacy.deletedReceiptCount,
-          purgedRowCount,
+          deletedEventCount: deletedEventCount + obsoleteEvents,
+          deletedReceiptCount: legacy.deletedReceiptCount + obsoleteReceipts,
+          purgedRowCount: purgedRowCount + leaves,
           reclaimableBytes,
         };
       },

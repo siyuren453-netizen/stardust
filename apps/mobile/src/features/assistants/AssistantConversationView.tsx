@@ -1,6 +1,8 @@
 import { ConversationTitleButton } from "../../components/ConversationTitleButton";
 import { ContextUsagePill } from "../../custom/ContextUsagePill";
 import { deriveMobileContextLiquidState } from "../../custom/contextLiquid";
+import { FailureDiagnosticCard } from "../../custom/FailureDiagnosticCard";
+import { ModelFallbackBanner } from "../../custom/ModelFallbackBanner";
 import { LegendList } from "@legendapp/list/react-native";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { AssistantConversationComposer } from "./AssistantConversationComposer";
@@ -57,6 +59,7 @@ import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 import { ThreadFeedLoadEarlierControl } from "../threads/feed/ThreadFeedLoadEarlierControl";
 
 import type { ComponentProps } from "react";
+import { findAssistantSearchMatches } from "./assistantConversationSearch";
 import {
   formatAssistantUserMessageMarkdown,
   formatMessageTime,
@@ -146,7 +149,34 @@ export function AssistantConversationView({
   const markdownStyles = useMessageMarkdownStyles();
   const [stepsRunId, setStepsRunId] = useState<RunId | null>(null);
   const [quotaOpen, setQuotaOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchCursor, setSearchCursor] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(0);
+  const searchMatches = searchOpen ? findAssistantSearchMatches(chatBubbles, searchQuery) : [];
+  const activeSearchMatchPos =
+    searchMatches.length > 0 ? Math.min(searchCursor, searchMatches.length - 1) : -1;
+  const activeSearchBubbleIndex =
+    activeSearchMatchPos >= 0 ? (searchMatches[activeSearchMatchPos] ?? -1) : -1;
+  const jumpToSearchMatch = (nextPos: number) => {
+    if (searchMatches.length === 0) return;
+    const wrapped = (nextPos + searchMatches.length) % searchMatches.length;
+    setSearchCursor(wrapped);
+    const targetIndex = searchMatches[wrapped];
+    if (targetIndex !== undefined) {
+      scrollRef.current?.scrollToIndex({ index: targetIndex, animated: true, viewPosition: 0.3 });
+    }
+  };
+  const openConversationSearch = () => {
+    void Haptics.selectionAsync().catch(() => undefined);
+    setSearchOpen(true);
+    setSearchCursor(0);
+  };
+  const closeConversationSearch = () => {
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchCursor(0);
+  };
   const contentWidth = Math.max(0, viewportWidth - CHAT_HORIZONTAL_PADDING * 2);
   const iconColor = depthTokens.t2;
   const reduceMotion = useReduceMotionEnabled();
@@ -196,6 +226,12 @@ export function AssistantConversationView({
     title: gt("More actions"),
     icon: "ellipsis",
     items: [
+      {
+        id: "search",
+        title: gt("Search in conversation"),
+        icon: "magnifyingglass",
+        onPress: openConversationSearch,
+      },
       {
         id: "conversations",
         title:
@@ -262,6 +298,72 @@ export function AssistantConversationView({
           onBack={props.onBack}
           menus={[moreActions]}
         />
+        {searchOpen ? (
+          <View
+            testID="assistant-search-bar"
+            className="mx-4 mt-1 flex-row items-center gap-2 rounded-2xl border border-border-subtle bg-card px-3 py-1.5"
+            style={{
+              marginTop: props.topOverlap + 6,
+              backgroundColor: depthTokens.surfaceCard,
+              borderColor: depthTokens.line,
+            }}
+          >
+            <SymbolView name="magnifyingglass" size={15} tintColor={iconColor} />
+            <AppTextInput
+              testID="assistant-conversation-search"
+              autoFocus
+              value={searchQuery}
+              onChangeText={(next) => {
+                setSearchQuery(next);
+                setSearchCursor(0);
+                const firstMatch = findAssistantSearchMatches(chatBubbles, next)[0];
+                if (firstMatch !== undefined) {
+                  scrollRef.current?.scrollToIndex({
+                    index: firstMatch,
+                    animated: true,
+                    viewPosition: 0.3,
+                  });
+                }
+              }}
+              placeholder={gt("Search messages…")}
+              accessibilityLabel={gt("Search messages")}
+              className="min-h-9 min-w-0 flex-1 text-sm text-foreground"
+            />
+            {searchQuery.trim().length > 0 ? (
+              <AppText className="text-xs tabular-nums text-foreground-muted">
+                {searchMatches.length > 0
+                  ? `${activeSearchMatchPos + 1}/${searchMatches.length}`
+                  : "0/0"}
+              </AppText>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Previous match")}
+              disabled={searchMatches.length === 0}
+              onPress={() => jumpToSearchMatch(activeSearchMatchPos - 1)}
+              className="size-8 items-center justify-center rounded-full active:opacity-70 disabled:opacity-35"
+            >
+              <SymbolView name="chevron.up" size={14} tintColor={iconColor} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Next match")}
+              disabled={searchMatches.length === 0}
+              onPress={() => jumpToSearchMatch(activeSearchMatchPos + 1)}
+              className="size-8 items-center justify-center rounded-full active:opacity-70 disabled:opacity-35"
+            >
+              <SymbolView name="chevron.down" size={14} tintColor={iconColor} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Close search")}
+              onPress={closeConversationSearch}
+              className="size-8 items-center justify-center rounded-full active:opacity-70"
+            >
+              <SymbolView name="xmark" size={14} tintColor={iconColor} />
+            </Pressable>
+          </View>
+        ) : null}
         <PresentationSource identifier={media.fileShareSourceIdentifier} style={{ flex: 1 }}>
           <View className="flex-1">
             <LegendList
@@ -289,6 +391,7 @@ export function AssistantConversationView({
                 operateDenied,
                 contentWidth,
                 iconColor,
+                activeSearchBubbleIndex,
               }}
               keyExtractor={(entry) => entry.id}
               getItemType={(entry) =>
@@ -315,6 +418,7 @@ export function AssistantConversationView({
               contentContainerStyle={{
                 paddingHorizontal: CHAT_HORIZONTAL_PADDING,
                 paddingTop: props.topOverlap + 12,
+                ...(searchOpen ? { paddingTop: 12 } : null),
                 paddingBottom: 16,
               }}
               ListHeaderComponent={
@@ -363,7 +467,16 @@ export function AssistantConversationView({
                   )}
                 </Pressable>
               }
-              renderItem={({ item: entry }) => {
+              renderItem={({ item: entry, index }) => {
+                const isSearchHighlighted = activeSearchBubbleIndex === index;
+                const highlightStyle = isSearchHighlighted
+                  ? {
+                      borderWidth: 1.5,
+                      borderColor: depthTokens.accent,
+                      borderRadius: 16,
+                      padding: 6,
+                    }
+                  : undefined;
                 if (entry.type === "html-render") {
                   return contentWidth > 0 ? (
                     <ThreadHtmlRender
@@ -397,7 +510,7 @@ export function AssistantConversationView({
                       : "";
                   const hasUserText = userMarkdown.trim().length > 0;
                   return (
-                    <View className="items-end">
+                    <View className="items-end" style={highlightStyle}>
                       <View className="max-w-[85%] items-end gap-2 self-end">
                         <AssistantMessageAttachments
                           environmentId={environmentId}
@@ -446,7 +559,7 @@ export function AssistantConversationView({
                   runId !== conversation.activeRunId &&
                   conversation.terminalReplies.has(entry.message.id);
                 return (
-                  <View className="gap-2">
+                  <View className="gap-2" style={highlightStyle}>
                     <View className="flex-row items-center gap-2">
                       <AssistantAvatarSvg
                         preset={props.chat.preset}
@@ -780,6 +893,38 @@ export function AssistantConversationView({
             ) : null}
           </View>
         </PresentationSource>
+        {conversation.showFailureDiagnosticCard && conversation.activeMobileFailure ? (
+          <View className="px-4 pt-2">
+            <FailureDiagnosticCard
+              failure={conversation.activeMobileFailure}
+              fallbackModelLabel={conversation.fallbackModelCandidate?.label ?? null}
+              busyAction={conversation.diagnosticBusyAction}
+              onSwitchFallbackModel={
+                !operateDenied && conversation.fallbackModelCandidate
+                  ? () => void conversation.handleSwitchFallbackAndRetry()
+                  : undefined
+              }
+              onRetry={
+                !operateDenied && !conversation.runtimeActive
+                  ? () => void conversation.handleRetryFailedTurn()
+                  : undefined
+              }
+              onAdjustPermissions={
+                !operateDenied ? conversation.handleOpenFailurePermissions : undefined
+              }
+              onDismiss={conversation.dismissFailureDiagnostic}
+            />
+          </View>
+        ) : !activePendingApproval && !activePendingUserInput ? (
+          <ModelFallbackBanner
+            runs={projection?.runs}
+            turnItems={projection?.turnItems}
+            currentModelSelection={currentModelSelection}
+            providers={serverConfig?.providers}
+            appearance={props.themeAppearance}
+            onSwitchBack={conversation.handleSwitchBackFallbackModel}
+          />
+        ) : null}
         <AssistantConversationComposer
           view={props}
           conversation={conversation}

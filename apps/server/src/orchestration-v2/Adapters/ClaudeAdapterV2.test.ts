@@ -10486,6 +10486,271 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  const makeThinkingOnlyFrame = (input: {
+    readonly uuid: string;
+    readonly userMessageUuids?: ReadonlyArray<string>;
+  }) =>
+    claudeSdkFrame({
+      type: "assistant",
+      uuid: input.uuid,
+      session_id: WAKE_NATIVE_SESSION,
+      parent_tool_use_id: null,
+      ...(input.userMessageUuids === undefined
+        ? {}
+        : { user_message_uuids: input.userMessageUuids }),
+      message: {
+        id: `msg_${input.uuid}`,
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-4-6",
+        content: [{ type: "thinking", thinking: "Next step.", signature: "signature" }],
+      },
+    });
+  const makeBashToolUseFrame = (uuid: string, toolUseId: string) =>
+    claudeSdkFrame({
+      type: "assistant",
+      uuid,
+      session_id: WAKE_NATIVE_SESSION,
+      parent_tool_use_id: null,
+      message: {
+        id: `msg_${uuid}`,
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-4-6",
+        content: [{ type: "tool_use", id: toolUseId, name: "Bash", input: { command: "echo hi" } }],
+      },
+    });
+  const makeBashToolResultFrame = (uuid: string, toolUseId: string) =>
+    claudeSdkFrame({
+      type: "user",
+      uuid,
+      session_id: WAKE_NATIVE_SESSION,
+      parent_tool_use_id: null,
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: toolUseId, content: "hi", is_error: false }],
+      },
+    });
+  const steerClaudeTurn = (
+    harness: Effect.Success<typeof makeRollbackHarness>,
+    input: ReturnType<typeof makeClaudeTestTurnInput>,
+    providerTurnId: ProviderTurnId,
+    text: string,
+  ) =>
+    harness.runtime.steerTurn({
+      threadId: harness.threadId,
+      runId: input.runId,
+      providerThread: harness.providerThread,
+      providerTurnId,
+      message: {
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make(`steer-${text}`),
+        text,
+        attachments: [],
+      },
+    });
+
+  // Claude Code drops a reply holding only thinking when it loads the session, so it cannot resume there.
+  it.effect("a turn stopped after post-tool thinking rolls back to its tool result", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        freshQueueOnReopen: true,
+      });
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const toolResultUuid = "00000000-0000-4000-8000-000000034753";
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("attempt-claude-thinking-only"),
+        text: "Run the command, then think.",
+        attachments: [],
+      });
+      yield* harness.runtime.startTurn(input);
+      yield* harness.offerAndWait(
+        makeBashToolUseFrame("00000000-0000-4000-8000-000000034752", "toolu_34753"),
+      );
+      yield* harness.offerAndWait(makeBashToolResultFrame(toolResultUuid, "toolu_34753"));
+      yield* harness.offerAndWait(
+        makeThinkingOnlyFrame({ uuid: "00000000-0000-4000-8000-000000034754" }),
+      );
+      yield* harness.runtime.interruptTurn({
+        providerThread: harness.providerThread,
+        providerTurnId: idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${input.attemptId}`,
+        }),
+      });
+      assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "interrupted");
+      const providerTurn = lastProviderTurn(harness.events);
+      const rolledBack = yield* harness.runtime.rollbackThread({
+        providerThread: harness.providerThread,
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint-claude-thinking-only"),
+          appRunOrdinal: 1,
+          providerTurn,
+        },
+        providerThreadTurns: [
+          providerTurn,
+          { ...providerTurn, id: ProviderTurnId.make("provider-turn-thinking-next"), ordinal: 2 },
+        ],
+      });
+      assert.equal(rolledBack.providerThread.nativeConversationHeadRef?.nativeId, toolResultUuid);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  // A steer read mid-tool sits between the tool result and the thinking, so only the thinking keeps it.
+  it.effect.each([
+    { version: "2.1.324", head: "tool result" },
+    { version: "2.1.326", head: "thinking" },
+  ] as const)("Claude Code $version resumes a steered, stopped turn at its $head", (row) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        freshQueueOnReopen: true,
+      });
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const uuids = {
+        "tool result": "00000000-0000-4000-8000-000000034756",
+        thinking: "00000000-0000-4000-8000-000000034757",
+      };
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make(`attempt-claude-steered-thinking-${row.version}`),
+        text: "Run the command.",
+        attachments: [],
+      });
+      const providerTurnId = idAllocator.derive.providerTurn({
+        driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+        nativeTurnId: `turn:${input.attemptId}`,
+      });
+      yield* harness.runtime.startTurn(input);
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "init",
+          uuid: "00000000-0000-4000-8000-000000034758",
+          session_id: WAKE_NATIVE_SESSION,
+          claude_code_version: row.version,
+        }),
+      );
+      yield* harness.offerAndWait(
+        makeBashToolUseFrame("00000000-0000-4000-8000-000000034755", "toolu_steered"),
+      );
+      yield* steerClaudeTurn(harness, input, providerTurnId, "Remember ORCHID731.");
+      const steer = harness.promptUuid(1);
+      yield* harness.offerAndWait(makeBashToolResultFrame(uuids["tool result"], "toolu_steered"));
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "command_lifecycle",
+          command_uuid: steer,
+          state: "started",
+          uuid: "00000000-0000-4000-8000-000000034759",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* harness.offerAndWait(
+        makeThinkingOnlyFrame({ uuid: uuids.thinking, userMessageUuids: [steer] }),
+      );
+      yield* harness.runtime.interruptTurn({
+        providerThread: harness.providerThread,
+        providerTurnId,
+      });
+      assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "interrupted");
+      assert.equal(lastProviderTurn(harness.events).nativeTurnRef?.nativeId, uuids[row.head]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect(
+    "a turn stopped while thinking about steers sent together resumes at the last steer",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: (sdkMessages) => Queue.shutdown(sdkMessages),
+          freshQueueOnReopen: true,
+        });
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-thinking-steers"),
+          text: "Tell a story.",
+          attachments: [],
+        });
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${input.attemptId}`,
+        });
+        yield* harness.runtime.startTurn(input);
+        const prompt = harness.promptUuid(0);
+        yield* harness.offerAndWait(
+          makeThinkingOnlyFrame({
+            uuid: "00000000-0000-4000-8000-000000034760",
+            userMessageUuids: [prompt],
+          }),
+        );
+        yield* steerClaudeTurn(harness, input, providerTurnId, "Make it short.");
+        yield* steerClaudeTurn(harness, input, providerTurnId, "Mention a lamp.");
+        const steers = [harness.promptUuid(1), harness.promptUuid(2)];
+        yield* harness.offerAndWait(
+          makeAssistantTextFrame({ uuid: "00000000-0000-4000-8000-000000034761", text: "Once." }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            ...makeResultFrame({ uuid: "00000000-0000-4000-8000-000000034762", result: "Once." }),
+            user_message_uuid: prompt,
+          }),
+        );
+        yield* harness.offerAndWait(
+          makeThinkingOnlyFrame({
+            uuid: "00000000-0000-4000-8000-000000034763",
+            userMessageUuids: steers,
+          }),
+        );
+        yield* harness.runtime.interruptTurn({
+          providerThread: harness.providerThread,
+          providerTurnId,
+        });
+        assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "interrupted");
+        assert.equal(lastProviderTurn(harness.events).nativeTurnRef?.nativeId, steers[1]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect("an interrupted turn after a rollback stops resuming at the rolled-back head", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({

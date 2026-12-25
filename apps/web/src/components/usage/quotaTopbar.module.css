@@ -499,12 +499,24 @@
 }
 
 .qh-bar-track {
+  position: relative;
   height: 3px;
   width: 100%;
   border-radius: 999px;
   background: var(--q-track);
-  overflow: hidden;
   display: block;
+}
+
+.qh-pace-tick {
+  position: absolute;
+  top: 50%;
+  width: 1.5px;
+  height: 7px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: var(--foreground);
+  box-shadow: 0 0 0 1px var(--popover);
+  pointer-events: none;
 }
 
 .qh-bar-fill {

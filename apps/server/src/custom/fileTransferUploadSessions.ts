@@ -47,6 +47,7 @@ export function createFileTransferUploadSessions({
   filesDirResolved,
   requireIndex,
   maxFileBytes,
+  checkQuota,
   renameImpl,
   renameRetryDelaysMs,
   stateLock,
@@ -58,6 +59,7 @@ export function createFileTransferUploadSessions({
   readonly filesDirResolved: string;
   readonly requireIndex: Effect.Effect<void, FileTransferStorageError>;
   readonly maxFileBytes: number;
+  readonly checkQuota?: (incomingBytes: number) => Effect.Effect<void, FileTransferTooLargeError>;
   readonly renameImpl: NonNullable<FileTransferRuntimeOptions["renameImpl"]>;
   readonly renameRetryDelaysMs: ReadonlyArray<number>;
   readonly stateLock: Semaphore.Semaphore;
@@ -218,6 +220,9 @@ export function createFileTransferUploadSessions({
         maxBytes: maxFileBytes,
         message: "文件超过大小上限。",
       });
+    if (checkQuota !== undefined && input.sizeBytes > 0) {
+      yield* checkQuota(input.sizeBytes);
+    }
     const uploadId = NodeCrypto.randomUUID();
     return yield* withUploadLock(
       uploadId,
@@ -361,6 +366,9 @@ export function createFileTransferUploadSessions({
           const row = yield* openUpload(id);
           if (!row.progress.complete)
             return yield* new FileTransferValidationError({ message: "文件尚未上传完整。" });
+          if (checkQuota !== undefined && row.progress.sizeBytes > 0) {
+            yield* checkQuota(row.progress.sizeBytes);
+          }
           yield* uploadIo("upload.promote", () =>
             NodeFSP.mkdir(filesDirResolved, { recursive: true }),
           );
@@ -376,19 +384,32 @@ export function createFileTransferUploadSessions({
               () => uploadIo("upload.promote", () => NodeFSP.access(row.target)),
             ),
           );
-          const result = yield* stateLock.withPermit(
-            Effect.gen(function* () {
-              const registered = getItems().find((item) => item.id === id && item.kind === "file");
-              if (registered) return { version: getVersion(), item: toPublicItem(registered) };
-              return yield* registerFile(
-                id,
-                row.storedFileName,
-                row.name,
-                row.progress.sizeBytes,
-                row.manifest,
-              );
-            }),
-          );
+          const result = yield* stateLock
+            .withPermit(
+              Effect.gen(function* () {
+                const registered = getItems().find(
+                  (item) => item.id === id && item.kind === "file",
+                );
+                if (registered) return { version: getVersion(), item: toPublicItem(registered) };
+                return yield* registerFile(
+                  id,
+                  row.storedFileName,
+                  row.name,
+                  row.progress.sizeBytes,
+                  row.manifest,
+                );
+              }),
+            )
+            .pipe(
+              Effect.tapError((error) =>
+                error._tag === "FileTransferTooLargeError"
+                  ? uploadIo("upload.rollback", async () => {
+                      await NodeFSP.rm(row.target, { force: true });
+                      await NodeFSP.rm(row.dir, { recursive: true, force: true });
+                    }).pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            );
           yield* uploadIo("upload.cleanup", () =>
             NodeFSP.rm(row.dir, { recursive: true, force: true }),
           );

@@ -16,6 +16,8 @@ export function humanizeModelSlug(raw: string | null | undefined): string | null
   if (!raw) return null;
   const slug = raw.trim().split("/").at(-1)?.trim() ?? "";
   if (slug.length === 0) return null;
+  const claude = /^claude[-_](opus|sonnet)[-_]5[-_.]6(?:[-_]\d{8})?$/i.exec(slug);
+  if (claude) return `Claude ${formatWord(claude[1]!)} 5.6`;
   if (/\s/.test(slug) || /[A-Z]/.test(slug)) return slug;
 
   const words: string[] = [];

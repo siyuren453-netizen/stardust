@@ -4,8 +4,9 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import * as Application from "expo-application";
 import Constants from "expo-constants";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Linking, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -17,6 +18,7 @@ import {
   registerHiddenUpdateTap,
   runAppUpdateCheck,
 } from "../updates/app-updates";
+import { checkGlimmerLatestRelease } from "../updates/glimmerLatestRelease";
 import { openMobileReleaseNotes } from "../updates/mobileReleaseNotes";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
@@ -53,6 +55,11 @@ function AppSettingsSection() {
     checkState.state === "current" && confirmationExpired ? "idle" : checkState.state;
   const updateInFlight = useRef(false);
   const hiddenUpdateTapCount = useRef(0);
+  const navigation = useNavigation();
+  const [releaseCheck, setReleaseCheck] = useState<
+    | { readonly phase: "idle" | "checking" | "failed" }
+    | { readonly phase: "current" | "available"; readonly latestVersion: string }
+  >({ phase: "idle" });
 
   const version = Constants.expoConfig?.version ?? "0.0.0";
   // Match app.config.ts's production fallback to avoid mislabeling builds as development.
@@ -84,6 +91,51 @@ function AppSettingsSection() {
     );
     updateInFlight.current = false;
   }
+
+  async function checkGlimmerRelease() {
+    if (releaseCheck.phase === "checking") return;
+    setReleaseCheck({ phase: "checking" });
+    const result = await settlePromise(() => checkGlimmerLatestRelease(version));
+    if (result._tag === "Failure") {
+      setReleaseCheck({ phase: "failed" });
+      Dialog.alert(
+        gt("Could not check for a new Glimmer version"),
+        gt("Check your network connection and try again."),
+      );
+      return;
+    }
+    const check = result.value;
+    setReleaseCheck({ phase: check.kind, latestVersion: check.latestVersion });
+    if (check.kind === "current") {
+      Dialog.alert(
+        gt("Glimmer is up to date"),
+        gt("You have the latest version, v{version}.", { version: check.latestVersion }),
+      );
+      return;
+    }
+    Dialog.alert(
+      gt("Glimmer v{version} is available", { version: check.latestVersion }),
+      gt(
+        "Get the new installer from the Glimmer transfer station on your computer, or open the download page.",
+      ),
+      [
+        { text: gt("Later"), style: "cancel" },
+        { text: gt("Open download page"), onPress: () => void Linking.openURL(check.releaseUrl) },
+        { text: gt("Open transfer station"), onPress: () => navigation.navigate("FileTransfer") },
+      ],
+    );
+  }
+
+  const releaseCheckLabel =
+    releaseCheck.phase === "checking"
+      ? gt("Checking…")
+      : releaseCheck.phase === "available"
+        ? gt("v{version} available", { version: releaseCheck.latestVersion })
+        : releaseCheck.phase === "current"
+          ? gt("Up to date")
+          : releaseCheck.phase === "failed"
+            ? gt("Check failed")
+            : undefined;
 
   function handleVersionPress() {
     if (!updateCheckAvailable || updateInFlight.current) return;
@@ -135,6 +187,13 @@ function AppSettingsSection() {
         label={gt("What's new")}
         value={version !== "0.0.0" ? `v${version}` : undefined}
         onPress={openMobileReleaseNotes}
+      />
+      <SettingsRow
+        icon="arrow.down.circle"
+        label={gt("Check for new Glimmer version")}
+        value={releaseCheckLabel}
+        disabled={releaseCheck.phase === "checking"}
+        onPress={() => void checkGlimmerRelease()}
       />
       <SettingsRow
         icon="internaldrive"

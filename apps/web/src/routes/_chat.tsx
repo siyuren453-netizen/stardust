@@ -19,9 +19,13 @@ import {
   KeepAliveHiddenContext,
 } from "../components/chat/backgroundThread";
 import {
+  IDLE_KEEP_ALIVE_UTILITY_PAGES,
+  MAX_KEEP_ALIVE_UTILITY_PAGES,
+  reconcileKeepAliveUtilityPages,
   resolveParkedThreadTarget,
   threadRouteTargetKey,
 } from "../components/chat/threadKeepAlive";
+import { useIdleMemoryShrunk } from "../lib/idleMemoryShrinker";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { readThreadShells } from "../state/entities";
@@ -72,20 +76,6 @@ const KEEP_ALIVE_UTILITY_PAGES: readonly KeepAliveUtilityPage[] = [
   "metrics",
   "mail",
 ];
-const MAX_KEEP_ALIVE_UTILITY_PAGES = 2;
-
-function touchKeepAliveUtilityPages(
-  pages: readonly KeepAliveUtilityPage[],
-  activePage: KeepAliveUtilityPage | null,
-): readonly KeepAliveUtilityPage[] {
-  if (activePage === null) return pages;
-  if (pages[pages.length - 1] === activePage && pages.length <= MAX_KEEP_ALIVE_UTILITY_PAGES) {
-    return pages;
-  }
-  const next = pages.filter((page) => page !== activePage);
-  next.push(activePage);
-  return next.slice(-MAX_KEEP_ALIVE_UTILITY_PAGES);
-}
 
 function resolveKeepAliveUtilityPage(pathname: string): KeepAliveUtilityPage | null {
   switch (pathname) {
@@ -262,13 +252,15 @@ function ChatRouteLayout() {
   const activeUtilityPage: KeepAliveUtilityPage | null = workbenchVisible
     ? null
     : routeKeepAliveUtilityPage;
+  const idleMemoryShrunk = useIdleMemoryShrunk();
 
   const [mountedUtilityPages, setMountedUtilityPages] = useState<readonly KeepAliveUtilityPage[]>(
     () => (activeUtilityPage !== null ? [activeUtilityPage] : []),
   );
-  const nextMountedUtilityPages = touchKeepAliveUtilityPages(
+  const nextMountedUtilityPages = reconcileKeepAliveUtilityPages(
     mountedUtilityPages,
     activeUtilityPage,
+    idleMemoryShrunk ? IDLE_KEEP_ALIVE_UTILITY_PAGES : MAX_KEEP_ALIVE_UTILITY_PAGES,
   );
   if (nextMountedUtilityPages !== mountedUtilityPages) {
     setMountedUtilityPages(nextMountedUtilityPages);

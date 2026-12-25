@@ -1,6 +1,5 @@
 import { createFileTransferDownloadActions } from "./createFileTransferDownloadActions";
 import { shouldApplyTransferList } from "@t3tools/client-runtime/file-transfer/state";
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
@@ -24,6 +23,7 @@ import {
   sendMobileFileTransferText,
   needsFileTransferFullText,
   fetchMobileFileTransferItemText,
+  fetchMobileFileTransferPreviewCacheFile,
   formatFileTransferSourceLabel,
   deleteMobileFileTransferItem,
   clearMobileFileTransferItems,
@@ -45,6 +45,9 @@ import {
   type TextPreviewPayload,
   normalizePathForCompare,
   resolveFileTransferUploadDestination,
+  countDropboxItemsByCategory,
+  filterDropboxItems,
+  isDropboxItemPreviewableMedia,
 } from "./fileTransferScreenPresentation";
 import {
   pickTransferDocumentsAsync,
@@ -92,7 +95,6 @@ export function createFileTransferScreenActions({
   hostKeyRef,
   retentionDays,
   maxFileBytes,
-  transferBusy,
   isConnected,
   sourceClient,
   sendingText,
@@ -131,6 +133,20 @@ export function createFileTransferScreenActions({
   setDownloadsVisibleLimit,
   manualRefreshing,
   surface,
+  dropboxSearchDraft,
+  setDropboxSearchDraft,
+  dropboxCategory,
+  setDropboxCategory,
+  dropboxSelectionMode,
+  setDropboxSelectionMode,
+  selectedDropboxIds,
+  setSelectedDropboxIds,
+  batchDeleting,
+  setBatchDeleting,
+  setPreviewMediaSource,
+  previewingItemId,
+  setPreviewingItemId,
+  previewMediaControllerRef,
 }: ReturnType<typeof useFileTransferScreenData>) {
   const showFeedback = (next: StatusBanner) => {
     clearFileTransferNotice(hostKey);
@@ -304,11 +320,10 @@ export function createFileTransferScreenActions({
   };
 
   const uploadDestination = resolveFileTransferUploadDestination(activeTab, currentHost);
-  const canUpload =
-    connection !== null && !transferBusy && !pickingUpload && uploadDestination !== null;
+  const canUpload = connection !== null && !pickingUpload && uploadDestination !== null;
 
   const pickUpload = async (pick: typeof pickTransferDocumentsAsync) => {
-    if (!connection || transferBusy || uploadPickerOpenRef.current || !uploadDestination) return;
+    if (!connection || uploadPickerOpenRef.current || !uploadDestination) return;
     uploadPickerOpenRef.current = true;
     setPickingUpload(true);
     try {
@@ -329,6 +344,7 @@ export function createFileTransferScreenActions({
           targetDir: uploadDestination.path,
           entries: assets,
           maxFileBytes: MOBILE_HOST_FS_MAX_UPLOAD_BYTES,
+          queueWhenBusy: true,
         });
       } else {
         startDropboxUploadBatch({
@@ -337,6 +353,7 @@ export function createFileTransferScreenActions({
           entries: assets,
           maxFileBytes,
           sourceClient,
+          queueWhenBusy: true,
         });
       }
     } finally {
@@ -346,7 +363,7 @@ export function createFileTransferScreenActions({
   };
 
   const handleDownloadHostFileAndShare = (entry: HostFsEntry) => {
-    if (!connection || transferBusy || uploadPickerOpenRef.current || entry.kind !== "file") return;
+    if (!connection || uploadPickerOpenRef.current || entry.kind !== "file") return;
     void Haptics.selectionAsync();
     setFeedback(null);
     startHostFsDownload({
@@ -354,6 +371,7 @@ export function createFileTransferScreenActions({
       environmentId: activeEnvironmentId,
       entry,
       mimeType: inferDownloadedFileMimeType(entry.name),
+      queueWhenBusy: true,
     });
   };
 
@@ -361,11 +379,14 @@ export function createFileTransferScreenActions({
     if (!isConnected || sendingText) return;
     const clipboard = await readClipboardTextSafely();
     if (!clipboard.ok) {
-      showFeedback({ tone: "danger", message: "读取剪贴板失败，请手动粘贴。" });
+      showFeedback({
+        tone: "danger",
+        message: m(msg("Could not read the clipboard. Paste manually instead.")),
+      });
       return;
     }
     if (clipboard.text.trim().length === 0) {
-      showFeedback({ tone: "default", message: "剪贴板里还没有文字内容。" });
+      showFeedback({ tone: "default", message: m(msg("The clipboard has no text yet.")) });
       return;
     }
     setTextDraft((prev) => (prev.length > 0 ? `${prev}\n${clipboard.text}` : clipboard.text));
@@ -409,7 +430,7 @@ export function createFileTransferScreenActions({
       return item.textPreview ?? item.name;
     }
     if (!connection || !hostKey) {
-      showFeedback({ tone: "danger", message: "当前未连接任何环境。" });
+      showFeedback({ tone: "danger", message: m(msg("Not connected to any computer.")) });
       return null;
     }
     const targetHostKey = hostKey;
@@ -471,7 +492,10 @@ export function createFileTransferScreenActions({
     if (content === null || hostKeyRef.current !== hostKey) return;
     const ok = await writeClipboardTextSafely(content);
     if (!ok) {
-      showFeedback({ tone: "danger", message: "写入剪贴板失败，请重试。" });
+      showFeedback({
+        tone: "danger",
+        message: m(msg("Could not copy to clipboard. Try again.")),
+      });
       return;
     }
     markCopiedTextItem(item.id);
@@ -494,25 +518,67 @@ export function createFileTransferScreenActions({
   const handleCopyPreviewText = async (payload: TextPreviewPayload) => {
     const ok = await writeClipboardTextSafely(payload.content);
     if (!ok) {
-      showFeedback({ tone: "danger", message: "写入剪贴板失败，请重试。" });
+      showFeedback({
+        tone: "danger",
+        message: m(msg("Could not copy to clipboard. Try again.")),
+      });
       return;
     }
     markCopiedTextItem(payload.id);
   };
 
+  const handlePreviewMediaItem = async (item: FileTransferItem) => {
+    const previewKind = isDropboxItemPreviewableMedia(item);
+    if (!previewKind || !connection || previewingItemId !== null) return;
+    void Haptics.selectionAsync();
+    previewMediaControllerRef.current?.abort();
+    const controller = new AbortController();
+    previewMediaControllerRef.current = controller;
+    setPreviewingItemId(item.id);
+    setFeedback(null);
+    const result = await fetchMobileFileTransferPreviewCacheFile({
+      connection,
+      item,
+      signal: controller.signal,
+    });
+    if (previewMediaControllerRef.current === controller) {
+      previewMediaControllerRef.current = null;
+    }
+    if (!mountedRef.current || controller.signal.aborted) return;
+    setPreviewingItemId((current) => (current === item.id ? null : current));
+    if (!result.ok) {
+      if (!result.aborted) showFeedback({ tone: "danger", message: result.error });
+      return;
+    }
+    setPreviewMediaSource({
+      kind: previewKind,
+      uri: result.localUri,
+      name: result.fileName,
+      mimeType: result.mimeType,
+      actionsSource: {
+        uri: result.localUri,
+        name: result.fileName,
+        mimeType: result.mimeType,
+      },
+    });
+  };
+
   const handleDownloadAndShare = (item: FileTransferItem) => {
-    if (!connection || transferBusy || uploadPickerOpenRef.current) return;
+    if (!connection || uploadPickerOpenRef.current) return;
     void Haptics.selectionAsync();
     setFeedback(null);
     startDropboxDownload({
       connection,
       environmentId: activeEnvironmentId,
       item,
+      queueWhenBusy: true,
     });
   };
 
   const handleRetryTransfer = (id: string) => {
-    if (!uploadPickerOpenRef.current) retryFailedFileTransfer(hostKey, id, connection);
+    if (!uploadPickerOpenRef.current) {
+      retryFailedFileTransfer(hostKey, id, connection, { queueWhenBusy: true });
+    }
   };
 
   const handleCancelActiveTransfer = () => {
@@ -521,37 +587,143 @@ export function createFileTransferScreenActions({
   };
 
   const handleDeleteItem = (item: FileTransferItem) => {
-    if (!connection || !hostKey || deletingId !== null) return;
+    if (!connection || !hostKey || deletingId !== null || batchDeleting) return;
     const targetHostKey = hostKey;
     void Haptics.selectionAsync();
-    const executeDelete = async () => {
-      setDeletingId(item.id);
-      const result = await deleteMobileFileTransferItem({
-        connection,
-        id: item.id,
-      });
-      setDeletingId(null);
-      if (!result.ok) {
-        showFeedback({ tone: "danger", message: result.error });
-        return;
-      }
-      const prevVersion = latestVersionByHostRef.current.get(targetHostKey) ?? 0;
-      latestVersionByHostRef.current.set(targetHostKey, Math.max(prevVersion, result.version));
-      setSyncStateByHost((prevByHost) => {
-        const prev = prevByHost[targetHostKey];
-        if (!prev) return prevByHost;
-        return {
-          ...prevByHost,
-          [targetHostKey]: {
-            ...prev,
-            version: Math.max(prev.version, result.version),
-            items: prev.items.filter((entry) => entry.id !== item.id),
-          },
-        };
-      });
-      showFeedback({ tone: "default", message: `已删除「${item.name}」。` });
-    };
-    void executeDelete();
+    Dialog.confirm({
+      title: m(msg("Delete “{name}”?", { name: item.name })),
+      message: m(msg("This removes the item from the transfer inbox and cannot be undone.")),
+      confirmText: m(msg("Delete")),
+      cancelText: m(msg("Cancel")),
+      destructive: true,
+      onConfirm: () => {
+        void (async () => {
+          setDeletingId(item.id);
+          const result = await deleteMobileFileTransferItem({
+            connection,
+            id: item.id,
+          });
+          setDeletingId(null);
+          if (!result.ok) {
+            showFeedback({ tone: "danger", message: result.error });
+            return;
+          }
+          const prevVersion = latestVersionByHostRef.current.get(targetHostKey) ?? 0;
+          latestVersionByHostRef.current.set(targetHostKey, Math.max(prevVersion, result.version));
+          setSyncStateByHost((prevByHost) => {
+            const prev = prevByHost[targetHostKey];
+            if (!prev) return prevByHost;
+            return {
+              ...prevByHost,
+              [targetHostKey]: {
+                ...prev,
+                version: Math.max(prev.version, result.version),
+                items: prev.items.filter((entry) => entry.id !== item.id),
+              },
+            };
+          });
+          showFeedback({
+            tone: "default",
+            message: m(msg("Deleted “{name}”.", { name: item.name })),
+          });
+        })();
+      },
+    });
+  };
+
+  const enterDropboxSelectionMode = (initialItem?: FileTransferItem) => {
+    void Haptics.selectionAsync().catch(() => undefined);
+    setDropboxSelectionMode(true);
+    setSelectedDropboxIds(initialItem ? new Set([initialItem.id]) : new Set());
+  };
+
+  const exitDropboxSelectionMode = () => {
+    setDropboxSelectionMode(false);
+    setSelectedDropboxIds(new Set());
+  };
+
+  const toggleDropboxSelection = (item: FileTransferItem) => {
+    void Haptics.selectionAsync().catch(() => undefined);
+    setSelectedDropboxIds((current) => {
+      const next = new Set(current);
+      if (next.has(item.id)) next.delete(item.id);
+      else next.add(item.id);
+      return next;
+    });
+  };
+
+  const handleBatchDeleteDropboxItems = () => {
+    if (!connection || !hostKey || batchDeleting || deletingId !== null) return;
+    const ids = [...selectedDropboxIds];
+    if (ids.length === 0) return;
+    const targetHostKey = hostKey;
+    Dialog.confirm({
+      title: m(
+        msg("Delete {count, plural, one {{count} selected item} other {{count} selected items}}?", {
+          count: ids.length,
+        }),
+      ),
+      message: m(
+        msg("These items will be removed from the transfer inbox and cannot be restored."),
+      ),
+      confirmText: m(msg("Delete")),
+      cancelText: m(msg("Cancel")),
+      destructive: true,
+      onConfirm: () => {
+        void (async () => {
+          setBatchDeleting(true);
+          const deletedIds = new Set<string>();
+          let maxVersion = latestVersionByHostRef.current.get(targetHostKey) ?? 0;
+          let failedCount = 0;
+          for (const id of ids) {
+            const result = await deleteMobileFileTransferItem({ connection, id });
+            if (result.ok) {
+              deletedIds.add(id);
+              maxVersion = Math.max(maxVersion, result.version);
+            } else {
+              failedCount += 1;
+            }
+          }
+          setBatchDeleting(false);
+          if (deletedIds.size > 0) {
+            latestVersionByHostRef.current.set(targetHostKey, maxVersion);
+            setSyncStateByHost((prevByHost) => {
+              const prev = prevByHost[targetHostKey];
+              if (!prev) return prevByHost;
+              return {
+                ...prevByHost,
+                [targetHostKey]: {
+                  ...prev,
+                  version: Math.max(prev.version, maxVersion),
+                  items: prev.items.filter((entry) => !deletedIds.has(entry.id)),
+                },
+              };
+            });
+          }
+          exitDropboxSelectionMode();
+          if (failedCount > 0) {
+            showFeedback({
+              tone: "danger",
+              message: m(
+                msg("Deleted {deleted} items; {failed} could not be deleted.", {
+                  deleted: deletedIds.size,
+                  failed: failedCount,
+                }),
+              ),
+            });
+          } else {
+            showFeedback({
+              tone: "default",
+              message: m(
+                msg("Deleted {count, plural, one {{count} item} other {{count} items}}.", {
+                  count: deletedIds.size,
+                }),
+              ),
+            });
+          }
+        })();
+      },
+    });
   };
 
   const handleClear = (scope: "expired" | "all") => {
@@ -591,19 +763,33 @@ export function createFileTransferScreenActions({
         tone: "default",
         message:
           scope === "all"
-            ? `已清空 ${result.deletedCount} 条互传记录。`
+            ? m(
+                msg(
+                  "Cleared {count, plural, one {{count} transfer item} other {{count} transfer items}}.",
+                  { count: result.deletedCount },
+                ),
+              )
             : result.deletedCount > 0
-              ? `已清理 ${result.deletedCount} 条过期记录。`
-              : "当前没有已过期的记录。",
+              ? m(
+                  msg(
+                    "Cleared {count, plural, one {{count} expired item} other {{count} expired items}}.",
+                    { count: result.deletedCount },
+                  ),
+                )
+              : m(msg("No expired items to clear.")),
       });
     };
 
     if (scope === "all") {
       Dialog.confirm({
-        title: "清空全部互传记录",
-        message: "确定要删除服务端保存的所有互传文件和文字吗？此操作不可撤销。",
-        confirmText: "清空全部",
-        cancelText: "取消",
+        title: m(msg("Clear all transfer items")),
+        message: m(
+          msg(
+            "Delete all files and text snippets saved in the server inbox? This cannot be undone.",
+          ),
+        ),
+        confirmText: m(msg("Clear all")),
+        cancelText: m(msg("Cancel")),
         destructive: true,
         onConfirm: () => {
           void executeClear();
@@ -657,10 +843,25 @@ export function createFileTransferScreenActions({
     !hostListLoading &&
     (hostVisibleLimit < hostEntries.length || currentHost?.hasMore === true);
 
-  const visibleDropboxItems = [...items]
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, dropboxVisibleLimit);
-  const dropboxHasMore = visibleDropboxItems.length < items.length;
+  const sortedDropboxItems = [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const dropboxCategoryCounts = countDropboxItemsByCategory(sortedDropboxItems);
+  const filteredDropboxItems = filterDropboxItems(sortedDropboxItems, {
+    query: dropboxSearchDraft,
+    category: dropboxCategory,
+  });
+  const dropboxFilterActive = dropboxSearchDraft.trim().length > 0 || dropboxCategory !== "all";
+  const visibleDropboxItems = filteredDropboxItems.slice(0, dropboxVisibleLimit);
+  const dropboxHasMore = visibleDropboxItems.length < filteredDropboxItems.length;
+  const resetDropboxFilters = () => {
+    setDropboxSearchDraft("");
+    setDropboxCategory("all");
+  };
+  const toggleSelectAllDropboxItems = () => {
+    const visibleIds = filteredDropboxItems.map((entry) => entry.id);
+    const allSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => selectedDropboxIds.has(id));
+    setSelectedDropboxIds(allSelected ? new Set() : new Set(visibleIds));
+  };
 
   const downloadCategoryCounts = countDownloadedFilesByCategory(downloadedFiles);
   const filteredDownloadedFiles = filterDownloadedMobileFiles(downloadedFiles, {
@@ -766,8 +967,21 @@ export function createFileTransferScreenActions({
     loadMoreDropboxItems,
     handleCopyText,
     handlePreviewText,
+    handlePreviewMediaItem,
     handleDownloadAndShare,
     handleDeleteItem,
     handleCopyPreviewText,
+    dropboxCategoryCounts,
+    filteredDropboxItems,
+    dropboxFilterActive,
+    resetDropboxFilters,
+    dropboxSelectionMode,
+    selectedDropboxIds,
+    batchDeleting,
+    enterDropboxSelectionMode,
+    exitDropboxSelectionMode,
+    toggleDropboxSelection,
+    toggleSelectAllDropboxItems,
+    handleBatchDeleteDropboxItems,
   };
 }

@@ -117,6 +117,15 @@ export function deleteSessionThreads(
   }>(environmentId, "delete-threads", isDeleteThreadsResult, { body });
 }
 
+export function requestSessionReclaim(environmentId: EnvironmentId) {
+  return fetchSessionData<{ readonly ok: true; readonly scheduled: true }>(
+    environmentId,
+    "request-reclaim",
+    (data) => data.ok === true && data.scheduled === true,
+    { body: {} },
+  );
+}
+
 export function compactSessionDatabase(environmentId: EnvironmentId) {
   return fetchSessionData<{
     readonly ok: true;

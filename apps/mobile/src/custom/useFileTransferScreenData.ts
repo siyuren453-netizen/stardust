@@ -1,5 +1,3 @@
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
-
 import { shouldApplyTransferList } from "@t3tools/client-runtime/file-transfer/state";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useIsFocused } from "@react-navigation/native";
@@ -7,6 +5,7 @@ import * as Haptics from "expo-haptics";
 import { msg } from "gt-react-native";
 import { useState, useRef, useEffect, useEffectEvent } from "react";
 import { Platform, AppState } from "react-native";
+import type { FilePreviewSource } from "../components/ui/FilePreviewModal";
 import { m } from "../i18n/messages";
 import {
   type DownloadedMobileFile,
@@ -33,11 +32,13 @@ import {
   doesFileTransferCompletionMatchHost,
   applyFileTransferCompletionToDropboxStates,
   clearFileTransferNotice,
+  resumeInterruptedUploadsForHost,
 } from "./fileTransferManager";
 import { useFileTransferHostState, useFileTransferTextDraft } from "./useFileTransferTextDraft";
 import {
   resolveSurfacePalette,
   type ActiveTab,
+  type DropboxFilterCategory,
   type HostFsState,
   FILE_TRANSFER_LIST_PAGE_SIZE,
   type TextPreviewPayload,
@@ -49,6 +50,7 @@ import { markFileTransferItemsSeen } from "./useFileTransferBadge";
 import { openOrShareTransferLocalFileAsync } from "./fileTransferScreenPlatform";
 
 let lastSelectedFileTransferTab: ActiveTab = "dropbox";
+const EMPTY_DROPBOX_SELECTION: ReadonlySet<string> = new Set<string>();
 
 export function useFileTransferScreenData(props: FileTransferScreenProps) {
   const isFocused = useIsFocused();
@@ -91,6 +93,19 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     hostKey,
     null,
   );
+  const [dropboxSearchDraft, setDropboxSearchDraft] = useFileTransferHostState(hostKey, "");
+  const [dropboxCategory, setDropboxCategory] = useFileTransferHostState<DropboxFilterCategory>(
+    hostKey,
+    "all",
+  );
+  const [dropboxSelectionMode, setDropboxSelectionMode] = useFileTransferHostState(hostKey, false);
+  const [selectedDropboxIds, setSelectedDropboxIds] = useFileTransferHostState<ReadonlySet<string>>(
+    hostKey,
+    EMPTY_DROPBOX_SELECTION,
+  );
+  const [batchDeleting, setBatchDeleting] = useFileTransferHostState(hostKey, false);
+  const [previewMediaSource, setPreviewMediaSource] = useState<FilePreviewSource | null>(null);
+  const [previewingItemId, setPreviewingItemId] = useState<string | null>(null);
   const [feedback, setFeedback, setFeedbackForHost] = useFileTransferHostState<StatusBanner | null>(
     hostKey,
     null,
@@ -112,10 +127,13 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
 
   const hostListControllerRef = useRef<AbortController | null>(null);
   const hostLoadMoreControllerRef = useRef<AbortController | null>(null);
+  const previewMediaControllerRef = useRef<AbortController | null>(null);
   const textFetchControllersRef = useRef(new Map<string, AbortController>());
   const copiedTimersRef = useRef(new Map<string | null, ReturnType<typeof setTimeout>>());
   const latestVersionByHostRef = useRef<Map<string, number>>(new Map());
   const manualRefreshRef = useRef<(() => Promise<void>) | null>(null);
+  const wasAppActiveRef = useRef(AppState.currentState === "active");
+  const connectionRef = useRef(connection);
   const hostPathRef = useRef("");
   const hostPathOwnerRef = useRef(hostKey);
   const hostSortRef = useRef<HostFsSort>("mtime");
@@ -128,17 +146,27 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
   const hostKeyRef = useRef<string | null>(null);
   const environmentIdRef = useRef<EnvironmentId | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks AppState so /wait long-polling pauses in background and immediately syncs on foreground resume
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks AppState so /wait long-polling pauses in background and interrupted chunked uploads resume automatically on foreground return
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
-      setAppActive(nextState === "active");
+      const nextActive = nextState === "active";
+      const returningFromBackground = nextActive && !wasAppActiveRef.current;
+      wasAppActiveRef.current = nextActive;
+      setAppActive(nextActive);
+      if (
+        returningFromBackground &&
+        hostKeyRef.current !== null &&
+        connectionRef.current !== null
+      ) {
+        resumeInterruptedUploadsForHost(hostKeyRef.current, connectionRef.current);
+      }
     });
     return () => {
       subscription.remove();
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears screen-local directory/text controllers and copy-indicator timer on unmount while keeping managed transfers alive
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears screen-local directory/text/preview controllers and copy-indicator timer on unmount while keeping managed transfers alive
   useEffect(() => {
     mountedRef.current = true;
     const textFetchControllers = textFetchControllersRef.current;
@@ -149,6 +177,8 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
       hostListControllerRef.current = null;
       hostLoadMoreControllerRef.current?.abort();
       hostLoadMoreControllerRef.current = null;
+      previewMediaControllerRef.current?.abort();
+      previewMediaControllerRef.current = null;
       for (const controller of textFetchControllers.values()) controller.abort();
       textFetchControllers.clear();
       for (const timer of copiedTimers.values()) clearTimeout(timer);
@@ -471,12 +501,13 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
         }
       : null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors latest focus and connection metadata into refs for module-level transfer completion subscribers
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors latest focus and connection metadata into refs for module-level transfer completion and foreground resume handlers
   useEffect(() => {
     isFocusedRef.current = isFocused;
     hostKeyRef.current = hostKey;
     environmentIdRef.current = activeEnvironmentId;
-  }, [activeEnvironmentId, hostKey, isFocused]);
+    connectionRef.current = connection;
+  }, [activeEnvironmentId, connection, hostKey, isFocused]);
 
   const refreshUploadedHostDirectory = useEffectEvent((path: string) => {
     if (hostDirectoryVisible && hostRootsReady && hostPathRef.current === path) {
@@ -529,10 +560,16 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
             if (!mountedRef.current) return;
             if (shareError) {
               clearFileTransferNotice(event.hostKey);
-              const savedWhere = Platform.OS === "android" ? "系统下载/Glimmer" : "「已下载」列表";
+              const savedWhere =
+                Platform.OS === "android" ? m(msg("Downloads/Glimmer")) : m(msg("Downloads"));
               setFeedbackForHost(event.hostKey, {
                 tone: "danger",
-                message: `文件已保存到${savedWhere}，但调起系统打开失败：${shareError}`,
+                message: m(
+                  msg("Saved to {location}, but could not open the system sheet: {error}", {
+                    location: savedWhere,
+                    error: shareError,
+                  }),
+                ),
               });
               return;
             }
@@ -643,5 +680,20 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     displayFeedback,
     previewImage,
     previewTextItem,
+    dropboxSearchDraft,
+    setDropboxSearchDraft,
+    dropboxCategory,
+    setDropboxCategory,
+    dropboxSelectionMode,
+    setDropboxSelectionMode,
+    selectedDropboxIds,
+    setSelectedDropboxIds,
+    batchDeleting,
+    setBatchDeleting,
+    previewMediaSource,
+    setPreviewMediaSource,
+    previewingItemId,
+    setPreviewingItemId,
+    previewMediaControllerRef,
   };
 }

@@ -63,10 +63,10 @@ import {
   resolveProjectDefaultProviderModelSelection,
 } from "../../../providerInstances";
 import {
+  useChatViewQuietVisibleTurnItems,
   useProject,
   useQuietThreadProjection,
   useQuietThreadShell,
-  useQuietThreadVisibleTurnItems,
   useThreadError,
   useThreadHistory,
   useThreadStatus,
@@ -158,7 +158,7 @@ export function useChatViewThreadData(input: {
     serverProjection,
     activeProviderThread,
   );
-  const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
+  const serverVisibleTurnItems = useChatViewQuietVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
   const committedServerMessageIds = deriveCommittedServerUserMessageIds(serverVisibleTurnItems);
   const serverAcknowledgedUserMessageIds = new Set(committedServerMessageIds);

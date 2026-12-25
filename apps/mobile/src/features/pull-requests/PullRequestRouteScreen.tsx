@@ -816,7 +816,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   );
   return (
     <PullRequestMarkdownRepository params={params} changeRequest={pr}>
-      <View className="flex-1 android:bg-header ios:bg-screen">
+      <View className="flex-1 bg-screen">
         <AppBar
           title={`#${params.number}`}
           subtitle={
@@ -1348,7 +1348,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     ],
   };
   return (
-    <View className="flex-1 android:bg-header ios:bg-screen">
+    <View className="flex-1 bg-screen">
       <AppBar
         title={title}
         subtitle={`${commit ? commit.slice(0, 7) : `#${route.params.number}`} · ${gt(

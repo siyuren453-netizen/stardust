@@ -1687,12 +1687,14 @@ export const make = Effect.gen(function* () {
         runEffect(handleUpdateDownloaded(info));
       });
 
-      const autoUpdateCheck = yield* Config.String("STARDUST_AUTO_UPDATE_CHECK").pipe(
+      const autoUpdateCheckDisabled = yield* Config.String(
+        "STARDUST_DISABLE_AUTO_UPDATE_CHECK",
+      ).pipe(
         Config.option,
         Effect.map((value) => Option.getOrUndefined(value)?.trim() === "1"),
         Effect.orElseSucceed(() => false),
       );
-      if (autoUpdateCheck) yield* startUpdatePollers;
+      if (!autoUpdateCheckDisabled) yield* startUpdatePollers;
     }).pipe(Effect.withSpan("desktop.updates.configure")),
     setChannel: Effect.fn("desktop.updates.setChannel")(function* (
       nextChannel: DesktopUpdateChannel,

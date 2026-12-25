@@ -1694,6 +1694,10 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   worktreeCleanup: WorktreeCleanup.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  heavyDataDir: Schema.optionalKey(Schema.NullOr(TrimmedString)),
+  fileTransferMaxBytes: Schema.Int.check(Schema.isGreaterThan(0)).pipe(
+    Schema.withDecodingDefault(Effect.succeed(4 * 1024 ** 3)),
+  ),
   storageCleanup: StorageCleanupSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(StorageCleanupSettings)({}))),
   ),
@@ -2201,6 +2205,8 @@ export const ServerSettingsPatch = Schema.Struct({
       ]),
     ),
   ),
+  heavyDataDir: Schema.optionalKey(Schema.NullOr(TrimmedString)),
+  fileTransferMaxBytes: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   storageCleanup: Schema.optionalKey(
     Schema.Struct({
       volumeReserveGiB: Schema.optionalKey(

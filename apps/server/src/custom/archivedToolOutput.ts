@@ -63,31 +63,42 @@ function trimmedPayload(payload: string, type: string): string | undefined {
   }
   const decoded = decodeItem(raw);
   if (decoded._tag === "None" || decoded.value.type !== type) return;
-  const item = decoded.value;
-  if (item.type !== "command_execution" && item.type !== "dynamic_tool") return;
-  const output = trimOutput(raw.output);
-  const input = trimOutput(raw.input);
-  if (output === raw.output && input === raw.input) return;
-  // Keep persisted fields even when this version's schema does not expose them.
-  const next = { ...raw, input, output };
+  const fields =
+    type === "file_change"
+      ? ["diffStr", "oldStr", "newStr"]
+      : type === "subagent"
+        ? ["progress", "result"]
+        : ["input", "output"];
+  const next = { ...raw };
+  let changed = false;
+  for (const field of fields) {
+    const value = trimOutput(raw[field]);
+    if (value !== raw[field]) {
+      next[field] = value;
+      changed = true;
+    }
+  }
+  if (!changed) return;
   if (decodeItem(next)._tag === "None") return;
   const encoded = JSON.stringify(next);
   if (Buffer.byteLength(encoded) < Buffer.byteLength(payload)) return encoded;
 }
 
 export const trimArchivedToolOutput = Effect.fn("RetentionMaintenance.trimArchivedToolOutput")(
-  function* (now: number, reclaim: Effect.Effect<void>, retentionDays = DAYS) {
+  function* (now: number, reclaim: Effect.Effect<void>, retentionDays?: number) {
     const sql = yield* SqlClient.SqlClient;
     const daysAgo = (days: number) =>
       DateTime.formatIso(DateTime.makeUnsafe(now - days * 86_400_000));
-    const archivedBefore = daysAgo(Math.max(0, retentionDays));
-    const inactiveBefore = daysAgo(Math.max(DAYS, retentionDays));
-    const historicalBefore = daysAgo(Math.max(30, retentionDays));
+    const archivedBefore = daysAgo(Math.max(0, retentionDays ?? DAYS));
+    const inactiveBefore = archivedBefore;
+    const historicalBefore = daysAgo(Math.max(0, retentionDays ?? 30));
     yield* sql`CREATE TABLE IF NOT EXISTS retention_untrimmable_tools (
       turn_item_id TEXT PRIMARY KEY REFERENCES orchestration_v2_projection_turn_items(turn_item_id) ON DELETE CASCADE,
       updated_at TEXT NOT NULL, bytes INTEGER NOT NULL, item_type TEXT NOT NULL
     )`;
-    const eligible = sql`item.type IN ('command_execution', 'dynamic_tool')
+    const eligible = sql`item.type IN ('command_execution', 'dynamic_tool', 'file_change', 'subagent')
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs active
+        WHERE active.run_id = item.run_id AND active.status NOT IN ('completed','interrupted','failed','cancelled','rolled_back'))
       AND item.status IN ('completed', 'failed', 'cancelled', 'interrupted')
       AND EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads AS thread

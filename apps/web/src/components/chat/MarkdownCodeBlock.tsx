@@ -19,6 +19,7 @@ import {
   createIncrementalHighlightedDocument,
   highlightCodeToHast,
 } from "../../lib/incrementalHighlighting";
+import { registerIdleMemoryShrinkCallback } from "../../lib/idleMemoryShrinker";
 import { LRUCache } from "../../lib/lruCache";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { cn } from "../../lib/utils";
@@ -117,6 +118,12 @@ const highlightedCodeCache = new LRUCache<string>(
   MAX_HIGHLIGHT_CACHE_ENTRIES,
   MAX_HIGHLIGHT_CACHE_MEMORY_BYTES,
 );
+
+function trimHighlightedCodeCache(): void {
+  highlightedCodeCache.clear();
+}
+
+registerIdleMemoryShrinkCallback(trimHighlightedCodeCache);
 
 const THREAD_FIND_IGNORE_PROPS = {
   "data-thread-find-ignore": "",

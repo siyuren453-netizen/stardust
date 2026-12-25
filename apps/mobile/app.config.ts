@@ -248,17 +248,45 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
+const resolvedMobileVersion = repoEnv.T3CODE_MOBILE_VERSION?.trim() || releaseConfig.version;
+
+function resolveDefaultAndroidVersionCode(version: string): number | undefined {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version.replace(/^v/i, ""));
+  if (!match) return undefined;
+  const major = Number.parseInt(match[1]!, 10);
+  const minor = Number.parseInt(match[2]!, 10);
+  const patch = Number.parseInt(match[3]!, 10);
+  const shiftedMinor = major > 2 || (major === 2 && minor >= 5) ? minor + 1 : minor;
+  if (shiftedMinor > 99 || patch > (major === 2 && minor === 4 ? 199 : 99)) return undefined;
+  const code = major * 10_000 + shiftedMinor * 100 + patch;
+  return Number.isSafeInteger(code) && code > 0 && code <= 2_100_000_000 ? code : undefined;
+}
+
+function resolveIosBuildNumber(version: string): string | undefined {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version.replace(/^v/i, ""));
+  if (!match) return undefined;
+  const major = Number.parseInt(match[1]!, 10);
+  const minor = Number.parseInt(match[2]!, 10);
+  const patch = Number.parseInt(match[3]!, 10);
+  if (minor > 99 || patch > 99) return undefined;
+  const build = major * 10_000 + minor * 100 + patch;
+  return Number.isSafeInteger(build) && build > 0 ? String(build) : undefined;
+}
+
 const rawAndroidVersionCode = repoEnv.T3CODE_ANDROID_VERSION_CODE?.trim();
 const parsedAndroidVersionCode =
   rawAndroidVersionCode && /^\d+$/.test(rawAndroidVersionCode)
     ? Number.parseInt(rawAndroidVersionCode, 10)
     : undefined;
 const androidVersionCode =
-  parsedAndroidVersionCode !== undefined &&
-  Number.isSafeInteger(parsedAndroidVersionCode) &&
-  parsedAndroidVersionCode > 0
-    ? parsedAndroidVersionCode
-    : undefined;
+  rawAndroidVersionCode !== undefined
+    ? parsedAndroidVersionCode !== undefined &&
+      Number.isSafeInteger(parsedAndroidVersionCode) &&
+      parsedAndroidVersionCode > 0
+      ? parsedAndroidVersionCode
+      : undefined
+    : resolveDefaultAndroidVersionCode(resolvedMobileVersion);
+const iosBuildNumber = resolveIosBuildNumber(resolvedMobileVersion);
 
 const photoLibraryPermission = isGlimmerBrand
   ? "允许微光访问你的相册，以便在聊天时快速预览和选择最近照片。"
@@ -295,6 +323,7 @@ const config: ExpoConfig = {
   updates: { enabled: false, checkAutomatically: "NEVER" },
   ios: {
     icon: assets.iosIcon,
+    ...(iosBuildNumber !== undefined ? { buildNumber: iosBuildNumber } : {}),
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,

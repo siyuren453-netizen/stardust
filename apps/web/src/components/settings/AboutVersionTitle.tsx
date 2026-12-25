@@ -38,7 +38,7 @@ export function AboutVersionTitle({ version }: { version: string }) {
         >
           {platformProfile.isWindowsDesktop
             ? `${STARDUST_WINDOWS_BRAND.description} ${version}`
-            : uiText("Stardust {version}", { version })}
+            : `${uiText("Glimmer")} ${version}`}
         </InlineButton>
       }
       label={<T>Copy version</T>}

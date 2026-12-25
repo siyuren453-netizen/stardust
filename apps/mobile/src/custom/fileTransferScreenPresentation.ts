@@ -7,12 +7,72 @@ import type { CustomServerConnection } from "./customHttp";
 import { type DownloadedMobileFile } from "./downloadedFiles";
 import {
   MOBILE_HOST_FS_DEFAULT_PAGE_SIZE,
+  type FileTransferItem,
   type HostFsRoot,
   type HostFsBreadcrumb,
   type HostFsEntry,
   type HostFsSort,
   type FileTransferSourceClient,
 } from "./fileTransfer";
+
+export type DropboxFilterCategory = "all" | "image" | "text" | "document" | "other";
+
+const DROPBOX_IMAGE_RE = /\.(?:png|jpe?g|gif|webp|heic|heif|bmp|avif)$/iu;
+const DROPBOX_PDF_RE = /\.pdf$/iu;
+const DROPBOX_DOC_RE = /\.(?:pdf|docx?|xlsx?|csv|pptx?|md|txt|rtf|pages|numbers|key)$/iu;
+
+export function classifyDropboxItemCategory(
+  item: Pick<FileTransferItem, "kind" | "isImage" | "name" | "mimeType">,
+): Exclude<DropboxFilterCategory, "all"> {
+  if (item.kind === "text") return "text";
+  if (item.isImage || DROPBOX_IMAGE_RE.test(item.name)) return "image";
+  if (item.mimeType?.toLowerCase() === "application/pdf" || DROPBOX_DOC_RE.test(item.name)) {
+    return "document";
+  }
+  return "other";
+}
+
+export function isDropboxItemPreviewableMedia(
+  item: Pick<FileTransferItem, "kind" | "isImage" | "name" | "mimeType">,
+): "image" | "pdf" | null {
+  if (item.kind !== "file") return null;
+  if (item.isImage || DROPBOX_IMAGE_RE.test(item.name)) return "image";
+  if (item.mimeType?.toLowerCase() === "application/pdf" || DROPBOX_PDF_RE.test(item.name)) {
+    return "pdf";
+  }
+  return null;
+}
+
+export function countDropboxItemsByCategory(
+  items: ReadonlyArray<FileTransferItem>,
+): Readonly<Record<DropboxFilterCategory, number>> {
+  const counts: Record<DropboxFilterCategory, number> = {
+    all: items.length,
+    image: 0,
+    text: 0,
+    document: 0,
+    other: 0,
+  };
+  for (const item of items) {
+    counts[classifyDropboxItemCategory(item)] += 1;
+  }
+  return counts;
+}
+
+export function filterDropboxItems(
+  items: ReadonlyArray<FileTransferItem>,
+  options: { readonly query: string; readonly category: DropboxFilterCategory },
+): ReadonlyArray<FileTransferItem> {
+  const normalizedQuery = options.query.trim().toLowerCase();
+  return items.filter((item) => {
+    if (options.category !== "all" && classifyDropboxItemCategory(item) !== options.category) {
+      return false;
+    }
+    if (!normalizedQuery) return true;
+    const haystacks = [item.name, item.textPreview ?? "", item.textContent ?? "", item.sourceLabel];
+    return haystacks.some((field) => field.toLowerCase().includes(normalizedQuery));
+  });
+}
 
 export const HOST_SEARCH_DEBOUNCE_MS = 220;
 

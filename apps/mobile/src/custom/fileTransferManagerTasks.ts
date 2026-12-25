@@ -16,6 +16,7 @@ export function deriveLifecycleSnapshot(
   const active = snapshot.activeTask;
   return Object.freeze({
     busy: active !== null,
+    queuedCount: snapshot.queuedCount,
     activeTaskId: active?.id ?? null,
     activeEnvironmentId: active?.environmentId ?? null,
     activeHostKey: active?.hostKey ?? null,
@@ -34,6 +35,7 @@ export function isSameLifecycleSnapshot(
 ): boolean {
   return (
     left.busy === right.busy &&
+    left.queuedCount === right.queuedCount &&
     left.activeTaskId === right.activeTaskId &&
     left.activeEnvironmentId === right.activeEnvironmentId &&
     left.activeHostKey === right.activeHostKey &&

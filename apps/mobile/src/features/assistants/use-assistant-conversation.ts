@@ -7,7 +7,12 @@ import { removeComposerDraftAttachment } from "../../state/use-composer-drafts";
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { useAssistantConversationScroll } from "./use-assistant-conversation-scroll";
 
-import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  canResumeThread,
+  deriveReportedModelSelection,
+  deriveResumableRunId,
+  deriveThreadStructureRuntime,
+} from "@t3tools/client-runtime/state/thread-execution";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import {
@@ -26,12 +31,14 @@ import {
   EnvironmentId,
   ThreadId,
   MessageId,
+  type ModelSelection,
   type RunId,
   isCodexQuotaPoolEligibleProvider,
   type ChatFileAttachment,
   type ProviderApprovalDecision,
   type RuntimeRequestId,
 } from "@t3tools/contracts";
+import type { ThreadFailureActionKind } from "@t3tools/shared/failureDiagnostics";
 
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { Effect } from "effect";
@@ -60,7 +67,14 @@ import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import { useAppActive } from "../../lib/appState";
 import { automaticHistoryCursor } from "../threads/thread-feed-scroll-position";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { buildMobileFailureRetryTurnInput } from "../../custom/FailureDiagnosticCard";
+import {
+  buildMobileFailureRetryTurnInput,
+  extractMobileThreadFailure,
+  formatMobileFallbackModelLabel,
+  resolveMobileFallbackModelCandidate,
+} from "../../custom/FailureDiagnosticCard";
+import { composerStripAttachments } from "../../lib/composerImages";
+import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
 import { deriveReplyDetails } from "../threads/feed/replyDetails";
 import {
   deriveRunMetricsByRunId,
@@ -69,7 +83,13 @@ import {
 import { buildThreadFeed, createThreadFeedCache } from "../../lib/threadActivity";
 import { uuidv4 } from "../../lib/uuid";
 
-import { uploadComposerAttachmentShared } from "../../state/composer-attachment-uploads";
+import {
+  composerAttachmentUploadBlockReason,
+  composerAttachmentsStillUploading,
+  composerAttachmentUploadsAtom,
+  uploadComposerAttachmentShared,
+} from "../../state/composer-attachment-uploads";
+import { selectThreadModel } from "../../state/thread-model-selection";
 import {
   useProject,
   useServerConfigs,
@@ -195,6 +215,10 @@ export function useAssistantConversation(
   const pendingTurnRef = useRef<AssistantTurnAttempt | null>(null);
   const [sending, setSending] = useState(false);
   const [retryingRunId, setRetryingRunId] = useState<RunId | null>(null);
+  const [dismissedFailureKey, setDismissedFailureKey] = useState<string | null>(null);
+  const [diagnosticBusyAction, setDiagnosticBusyAction] = useState<ThreadFailureActionKind | null>(
+    null,
+  );
   const [startingConversation, setStartingConversation] = useState(false);
   const [deletingAssistant, setDeletingAssistant] = useState(false);
   const [conversationSheetOpen, setConversationSheetOpen] = useState(false);
@@ -266,6 +290,29 @@ export function useAssistantConversation(
   const canSteerActiveTurn =
     runtimeActive && activeRunStatus !== "preparing" && activeRunStatus !== "starting";
   const effectiveFollowUpMode: AssistantFollowUpMode = canSteerActiveTurn ? followUpMode : "queue";
+  const uploadStates = useAtomValue(composerAttachmentUploadsAtom);
+  const stripAttachments = composerStripAttachments(
+    draft.attachments,
+    (attachment) => uploadStates[composerAttachmentUploadKey(environmentId, attachment.id)],
+  );
+  const attachmentsUploading =
+    props.connectionPhase === "connected" &&
+    composerAttachmentsStillUploading({
+      environmentId,
+      attachments: draft.attachments,
+      serverConfig: serverConfig ?? null,
+      states: uploadStates,
+    });
+  const attachmentBlockReason = composerAttachmentUploadBlockReason(
+    {
+      environmentId,
+      attachments: draft.attachments,
+      connected: props.connectionPhase === "connected",
+      serverConfig: serverConfig ?? null,
+      states: uploadStates,
+    },
+    messages,
+  );
   const hasDraft = draft.text.trim().length > 0 || draft.attachments.length > 0;
   const activePendingApproval = pendingRequests?.approvals[0] ?? null;
   const activePendingUserInput = pendingRequests?.userInputs[0] ?? null;
@@ -368,7 +415,10 @@ export function useAssistantConversation(
       : "text-foreground-muted";
   const chatBubbles = selectAssistantChatBubbles(feed);
   const terminalReplies = resolveTerminalAssistantMessageIds(chatBubbles);
-  const { runDurationMsByRunId, retrySources } = deriveReplyDetails(feed, projection?.runs);
+  const { retrySourceUserMessage, runDurationMsByRunId, retrySources } = deriveReplyDetails(
+    feed,
+    projection?.runs,
+  );
   const replyMetrics = deriveRunMetricsByRunId({
     feed,
     presentedFeed: [],
@@ -415,6 +465,112 @@ export function useAssistantConversation(
       } satisfies ExistingThreadSettingsRouteParams),
     );
   };
+  const activeRuntime =
+    threadShell?.runtime ?? (projection ? deriveThreadStructureRuntime(projection) : null);
+  const activeMobileFailure = extractMobileThreadFailure({
+    runtime: activeRuntime,
+  });
+  const activeMobileFailureKey =
+    activeMobileFailure === null
+      ? null
+      : `${draftKey}:${threadShell?.latestRun?.runId ?? ""}:${activeMobileFailure.errorMessage}`;
+  const showFailureDiagnosticCard =
+    activeMobileFailure !== null && activeMobileFailureKey !== dismissedFailureKey;
+  const resumableRunId = projection ? deriveResumableRunId(projection, activeRuntime) : null;
+  const canResumeRun =
+    projection !== null &&
+    resumableRunId !== null &&
+    canResumeThread(projection, resumableRunId, false);
+  const resolvedFallbackModel = resolveMobileFallbackModelCandidate({
+    currentModelSelection,
+    providers: serverConfig?.providers,
+    modelFallbackChains: serverConfig?.settings?.modelFallbackChains,
+    providerFallbackChains: serverConfig?.settings?.providerFallbackChains,
+    failure: activeMobileFailure,
+  });
+  const fallbackModelCandidate =
+    resolvedFallbackModel === null
+      ? null
+      : {
+          ...resolvedFallbackModel,
+          label:
+            formatMobileFallbackModelLabel(
+              resolvedFallbackModel,
+              currentModelSelection?.instanceId,
+            ) ?? resolvedFallbackModel.label,
+        };
+  const handleSwitchBackFallbackModel = (fromSelection: ModelSelection) => {
+    if (operateDenied) return;
+    selectThreadModel({ environmentId, threadId, draftKey }, fromSelection);
+  };
+  const handleSwitchFallbackAndRetry = async () => {
+    if (operateDenied || !fallbackModelCandidate || diagnosticBusyAction !== null || !projection) {
+      return;
+    }
+    setDiagnosticBusyAction("switch_fallback_model");
+    selectThreadModel({ environmentId, threadId, draftKey }, fallbackModelCandidate.selection);
+    const result = await startTurn({
+      environmentId,
+      input: buildMobileFailureRetryTurnInput({
+        threadId,
+        messageId: MessageId.make(uuidv4()),
+        modelSelection: fallbackModelCandidate.selection,
+        runtimeMode: projection.thread.runtimeMode,
+        interactionMode: projection.thread.interactionMode,
+        resumableRunId,
+        canResume: canResumeRun,
+        sourceUserMessage: retrySourceUserMessage,
+        fallbackText: gt("Retry the previous step."),
+      }),
+    });
+    setDiagnosticBusyAction(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(gt("Could not retry thread"), errorDisplayMessage(error, m) ?? gt("Try again."));
+      return;
+    }
+    scroll.followLatestMessage();
+  };
+  const handleRetryFailedTurn = async () => {
+    if (operateDenied || diagnosticBusyAction !== null || !projection) return;
+    setDiagnosticBusyAction("retry");
+    const result = await startTurn({
+      environmentId,
+      input: buildMobileFailureRetryTurnInput({
+        threadId,
+        messageId: MessageId.make(uuidv4()),
+        modelSelection: currentModelSelection,
+        runtimeMode: projection.thread.runtimeMode,
+        interactionMode: projection.thread.interactionMode,
+        resumableRunId,
+        canResume: canResumeRun,
+        sourceUserMessage: retrySourceUserMessage,
+        fallbackText: gt("Retry the previous step."),
+      }),
+    });
+    setDiagnosticBusyAction(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(gt("Could not retry thread"), errorDisplayMessage(error, m) ?? gt("Try again."));
+      return;
+    }
+    scroll.followLatestMessage();
+  };
+  const handleOpenFailurePermissions = () => {
+    if (operateDenied) return;
+    Keyboard.dismiss();
+    navigation.dispatch(
+      StackActions.push("ThreadSettingsSheet", {
+        showControls: true,
+        environmentId,
+        threadId,
+        draftKey,
+      } satisfies ExistingThreadSettingsRouteParams),
+    );
+  };
+  const dismissFailureDiagnostic = () => {
+    if (activeMobileFailureKey) setDismissedFailureKey(activeMobileFailureKey);
+  };
   const composerMenu = useComposerCommandMenu({
     draftMessage: draft.text,
     ownerKey: draftKey,
@@ -460,7 +616,7 @@ export function useAssistantConversation(
     });
   };
   const handleSend = async (overrideMode?: AssistantFollowUpMode) => {
-    if (sendingRef.current || operateDenied) return;
+    if (sendingRef.current || operateDenied || attachmentBlockReason !== null) return;
     const threadSettings = projection?.thread;
     if (!threadSettings) {
       Dialog.alert(
@@ -980,6 +1136,18 @@ export function useAssistantConversation(
     serverConfig: serverConfig ?? null,
     onOpenModelSettings,
     draft,
+    stripAttachments,
+    attachmentsUploading,
+    attachmentBlockReason,
     capabilities,
+    activeMobileFailure,
+    showFailureDiagnosticCard,
+    fallbackModelCandidate,
+    diagnosticBusyAction,
+    handleSwitchFallbackAndRetry,
+    handleRetryFailedTurn,
+    handleSwitchBackFallbackModel,
+    handleOpenFailurePermissions,
+    dismissFailureDiagnostic,
   };
 }

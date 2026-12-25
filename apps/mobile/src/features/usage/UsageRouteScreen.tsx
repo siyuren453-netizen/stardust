@@ -807,7 +807,14 @@ function ChartCard(props: {
     0,
   );
   const chart = (
-    <UsageDailyChart days={props.days} daily={props.daily} metric={metric} height={height} />
+    <UsageDailyChart
+      days={props.days}
+      daily={props.daily}
+      metric={metric}
+      height={height}
+      isPast24Hours={props.isPast24Hours}
+      timeZone={props.timeZone}
+    />
   );
 
   return (

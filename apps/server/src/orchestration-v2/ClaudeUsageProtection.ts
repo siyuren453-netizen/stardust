@@ -1,20 +1,19 @@
-import {
-  ProviderInstanceId,
-  type ServerProviderUsageLimits,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { type ServerProviderUsageLimits, type ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+
+const encodeThreadIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 export const QUOTA_FRESH_MS = 120_000;
 export function quotaStage(limits: ServerProviderUsageLimits | undefined, now: number) {
@@ -140,6 +139,31 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     return quotaStage(providers.find((p) => p.instanceId === id)?.usageLimits, now);
   });
+  const loadParents = Effect.fn("ClaudeUsageProtection.loadParents")(function* (
+    seedIds: ReadonlyArray<string>,
+  ) {
+    const parents = new Map<string, string>();
+    const visited = new Set<string>();
+    let frontier = [...new Set(seedIds)];
+    while (frontier.length > 0) {
+      for (const id of frontier) visited.add(id);
+      const rows = yield* sql<{ id: string; parent: string | null }>`
+        SELECT thread_id AS id,
+          CASE WHEN json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
+          THEN json_extract(payload_json, '$.lineage.parentThreadId') ELSE NULL END AS parent
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id IN (SELECT value FROM json_each(${encodeThreadIdList(frontier)}))
+      `.pipe(NodeSqliteClient.readOnly, Effect.orDie);
+      const next: Array<string> = [];
+      for (const row of rows) {
+        if (!row.parent) continue;
+        parents.set(row.id, row.parent);
+        if (!visited.has(row.parent)) next.push(row.parent);
+      }
+      frontier = [...new Set(next)];
+    }
+    return parents;
+  });
   const mayStart = Effect.fn("ClaudeUsageProtection.mayStart")(function* (
     threadId: ThreadId,
     id: string,
@@ -149,16 +173,12 @@ const make = Effect.gen(function* () {
     if (!account?.enabled) return true;
     const stage = yield* quota(id);
     if (stage.stage === "unknown" || stage.stage === "finish") return false;
-    const rows = yield* sql<{ id: string; parent: string | null }>`SELECT thread_id AS id,
-      CASE WHEN json_extract(payload_json,'$.lineage.relationshipToParent')='subagent'
-      THEN json_extract(payload_json,'$.lineage.parentThreadId') ELSE NULL END AS parent
-      FROM orchestration_v2_projection_threads`.pipe(NodeSqliteClient.readOnly, Effect.orDie);
-    const parents = new Map(rows.flatMap((r) => (r.parent ? [[r.id, r.parent] as const] : [])));
-    return accountHasCapacity(
-      threadId,
-      (yield* work).filter((w) => map.get(w.instanceId)?.account === account.account),
-      parents,
+    const accountWork = (yield* work).filter(
+      (w) => map.get(w.instanceId)?.account === account.account,
     );
+    if (accountWork.length === 0) return true;
+    const parents = yield* loadParents([threadId, ...accountWork.map((w) => w.threadId)]);
+    return accountHasCapacity(threadId, accountWork, parents);
   });
   const activeNotices = Effect.gen(function* () {
     const map = yield* accounts;
@@ -178,12 +198,18 @@ const make = Effect.gen(function* () {
   });
   let lastRefresh = -Infinity;
   const refresh = Effect.gen(function* () {
-    if ((yield* work).length === 0) return;
+    const activeWork = yield* work;
+    if (activeWork.length === 0) return;
+    const map = yield* accounts;
+    if (
+      registry === undefined ||
+      !activeWork.some((entry) => map.get(entry.instanceId)?.enabled === true)
+    )
+      return;
     const now = yield* Clock.currentTimeMillis;
     if (now - lastRefresh < 60_000) return;
     lastRefresh = now;
-    for (const [id, c] of yield* accounts)
-      if (c.enabled && registry) yield* registry.refreshInstance(ProviderInstanceId.make(id));
+    yield* registry.refreshUsageLimits;
   });
   return ClaudeUsageProtection.of({
     enabled,

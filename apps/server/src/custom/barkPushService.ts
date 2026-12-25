@@ -10,6 +10,12 @@ import {
   type NotificationEvents,
   type MilestoneEvent,
 } from "@t3tools/contracts";
+import type {
+  BarkPushDeliveryLogEntry,
+  BarkPushTarget,
+  BarkPushTargetDeliveryResult,
+  BarkPushTargetInput,
+} from "@t3tools/shared/custom/bark-push";
 import { buildTailscaleHttpsBaseUrl, readTailscaleStatus } from "@t3tools/tailscale";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -44,9 +50,16 @@ const DEFAULT_BARK_TIMEOUT_MS = 10_000;
 const BARK_DISPATCH_CONCURRENCY = 4;
 const BARK_GROUP_NAME = "微光";
 const MAX_BARK_URL_LENGTH = 2048;
+const MAX_BARK_TARGETS = 16;
+const MAX_BARK_TARGET_ID_LENGTH = 64;
+const MAX_BARK_TARGET_LABEL_LENGTH = 64;
+const MAX_RECENT_DELIVERIES = 20;
 const BARK_ICON_PATH = "/apple-touch-icon.png";
 const BARK_TAILSCALE_PROBE_TIMEOUT = Duration.seconds(2);
 const BARK_URL_SECRET_NAME = "bark-push-url";
+const BARK_TARGETS_SECRET_NAME = "bark-push-targets";
+const DEFAULT_TARGET_ID = "default";
+const DEFAULT_TARGET_LABEL = "默认设备";
 
 class BarkPushPersistenceError extends Schema.TaggedError<BarkPushPersistenceError>()(
   "BarkPushPersistenceError",
@@ -76,17 +89,30 @@ const BarkWirePayloadJson = Schema.fromJsonString(
 );
 const encodeBarkWirePayloadJson = Schema.encodeSync(BarkWirePayloadJson);
 
+export interface BarkStoredTargetMetadata {
+  readonly id: string;
+  readonly label: string;
+  readonly enabled: boolean;
+}
+
+export interface BarkStoredTarget extends BarkStoredTargetMetadata {
+  readonly serverUrl: string;
+}
+
 export interface BarkConfig {
   readonly notificationEvents: NotificationEvents;
   readonly enabled: boolean;
   readonly serverUrl: string;
+  readonly targets?: ReadonlyArray<BarkStoredTarget> | undefined;
   readonly updatedAt: string;
   readonly iconUrl?: string | undefined;
 }
 
-export interface BarkPublicConfig extends BarkConfig {
+export interface BarkPublicConfig extends Omit<BarkConfig, "targets"> {
   readonly configured: boolean;
   readonly maskedUrl: string;
+  readonly targets: ReadonlyArray<BarkPushTarget>;
+  readonly recentDeliveries: ReadonlyArray<BarkPushDeliveryLogEntry>;
 }
 
 export interface BarkNotification {
@@ -99,7 +125,15 @@ export interface BarkDeliveryResult {
   readonly ok: boolean;
   readonly statusCode: number | null;
   readonly error?: string | undefined;
+  readonly deliveries?: ReadonlyArray<BarkPushTargetDeliveryResult> | undefined;
 }
+
+export type {
+  BarkPushDeliveryLogEntry,
+  BarkPushTarget,
+  BarkPushTargetDeliveryResult,
+  BarkPushTargetInput,
+};
 
 export interface BarkPushRuntimeOptions {
   readonly fetchImpl?: typeof fetch | undefined;
@@ -426,9 +460,60 @@ export function buildGlimmerBarkIconUrlFromOrigin(
   }
 }
 
-async function loadStoredBarkConfig(
-  configPath: string,
-): Promise<(Omit<BarkConfig, "serverUrl"> & { readonly legacyUrl?: string }) | null> {
+function sanitizeTargetMetadataList(
+  raw: unknown,
+): ReadonlyArray<BarkStoredTargetMetadata> | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const seenIds = new Set<string>();
+  const list: BarkStoredTargetMetadata[] = [];
+  for (let index = 0; index < raw.length && list.length < MAX_BARK_TARGETS; index += 1) {
+    const entry = raw[index];
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const rawId = typeof record.id === "string" ? record.id.trim() : "";
+    const id =
+      rawId.length > 0 && rawId.length <= MAX_BARK_TARGET_ID_LENGTH ? rawId : `target-${index + 1}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    const rawLabel = typeof record.label === "string" ? record.label.trim() : "";
+    const label =
+      rawLabel.length > 0 ? rawLabel.slice(0, MAX_BARK_TARGET_LABEL_LENGTH) : `设备 ${index + 1}`;
+    list.push({
+      id,
+      label,
+      enabled: record.enabled !== false,
+    });
+  }
+  return list;
+}
+
+function decodeStoredTargetSecrets(raw: Uint8Array): ReadonlyMap<string, string> {
+  const map = new Map<string, string>();
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw).toString("utf8"));
+    if (!Array.isArray(parsed)) return map;
+    for (const entry of parsed) {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+      const record = entry as Record<string, unknown>;
+      if (typeof record.id === "string" && typeof record.serverUrl === "string") {
+        map.set(record.id, record.serverUrl);
+      }
+    }
+  } catch {
+    // Ignore corrupted secret blob; invalid URLs are filtered safely below.
+  }
+  return map;
+}
+
+async function loadStoredBarkConfig(configPath: string): Promise<
+  | (Omit<BarkConfig, "serverUrl" | "targets"> & {
+      readonly legacyUrl?: string;
+      readonly targetMetadata?: ReadonlyArray<BarkStoredTargetMetadata>;
+    })
+  | null
+> {
   try {
     const raw = await NodeFSP.readFile(configPath, "utf8");
     const parsed: unknown = JSON.parse(raw);
@@ -437,6 +522,7 @@ async function loadStoredBarkConfig(
     }
     const record = parsed as Record<string, unknown>;
     const legacyUrl = typeof record.serverUrl === "string" ? record.serverUrl.trim() : undefined;
+    const targetMetadata = sanitizeTargetMetadataList(record.targets);
     const iconUrl = normalizeBarkIconUrl(
       typeof record.iconUrl === "string" ? record.iconUrl : undefined,
     );
@@ -446,6 +532,7 @@ async function loadStoredBarkConfig(
         ? record.notificationEvents
         : LEGACY_NOTIFICATION_EVENTS,
       ...(legacyUrl === undefined ? {} : { legacyUrl }),
+      ...(targetMetadata === undefined ? {} : { targetMetadata }),
       updatedAt:
         typeof record.updatedAt === "string" && record.updatedAt.length > 0
           ? record.updatedAt
@@ -489,26 +576,113 @@ async function verifyBarkTargetDns(
   return { ok: false, error: messages[dnsResult] };
 }
 
-function toPublicConfig(config: BarkConfig): BarkPublicConfig {
-  const configured = config.serverUrl.length > 0 && tryValidateBarkServerUrl(config.serverUrl).ok;
+function resolveEffectiveTargets(config: BarkConfig): ReadonlyArray<BarkStoredTarget> {
+  if (config.targets !== undefined) {
+    return config.targets;
+  }
+  if (config.serverUrl.length > 0 && tryValidateBarkServerUrl(config.serverUrl).ok) {
+    return [
+      {
+        id: DEFAULT_TARGET_ID,
+        label: DEFAULT_TARGET_LABEL,
+        serverUrl: config.serverUrl,
+        enabled: true,
+      },
+    ];
+  }
+  return [];
+}
+
+function toPublicConfig(
+  config: BarkConfig,
+  recentDeliveries: ReadonlyArray<BarkPushDeliveryLogEntry>,
+): BarkPublicConfig {
+  const effectiveTargets = resolveEffectiveTargets(config);
+  const publicTargets: BarkPushTarget[] = effectiveTargets.map((target) => ({
+    id: target.id,
+    label: target.label,
+    serverUrl: target.serverUrl,
+    maskedUrl: maskBarkServerUrl(target.serverUrl),
+    enabled: target.enabled,
+  }));
+  const primaryTarget =
+    effectiveTargets.find(
+      (target) => target.enabled && tryValidateBarkServerUrl(target.serverUrl).ok,
+    ) ?? effectiveTargets.find((target) => tryValidateBarkServerUrl(target.serverUrl).ok);
+  const serverUrl =
+    primaryTarget?.serverUrl ??
+    (tryValidateBarkServerUrl(config.serverUrl).ok ? config.serverUrl : "");
+  const configured =
+    effectiveTargets.some(
+      (target) => target.enabled && tryValidateBarkServerUrl(target.serverUrl).ok,
+    ) ||
+    (config.targets === undefined && serverUrl.length > 0);
   return {
     enabled: config.enabled,
     notificationEvents: config.notificationEvents,
     configured,
-    serverUrl: config.serverUrl,
-    maskedUrl: configured ? maskBarkServerUrl(config.serverUrl) : "",
+    serverUrl,
+    maskedUrl: serverUrl.length > 0 ? maskBarkServerUrl(serverUrl) : "",
+    targets: publicTargets,
+    recentDeliveries: [...recentDeliveries],
     updatedAt: config.updatedAt,
   };
+}
+
+function validateAndNormalizeTargets(
+  rawTargets: ReadonlyArray<BarkPushTargetInput>,
+): ReadonlyArray<BarkStoredTarget> {
+  if (rawTargets.length > MAX_BARK_TARGETS) {
+    throw new BarkPushValidationError({
+      message: `Bark 推送目标数量不能超过 ${MAX_BARK_TARGETS} 个。`,
+    });
+  }
+  const seenIds = new Set<string>();
+  const seenUrls = new Set<string>();
+  const normalized: BarkStoredTarget[] = [];
+  for (let index = 0; index < rawTargets.length; index += 1) {
+    const entry = rawTargets[index]!;
+    const validatedUrl = validateBarkServerUrl(entry.serverUrl);
+    if (seenUrls.has(validatedUrl)) {
+      throw new BarkPushValidationError({
+        message: "存在重复的 Bark 推送地址，请勿重复添加同一设备。",
+      });
+    }
+    seenUrls.add(validatedUrl);
+    const rawId = typeof entry.id === "string" ? entry.id.trim() : "";
+    const id =
+      rawId.length > 0 && rawId.length <= MAX_BARK_TARGET_ID_LENGTH
+        ? rawId
+        : NodeCrypto.randomUUID();
+    if (seenIds.has(id)) {
+      throw new BarkPushValidationError({
+        message: "Bark 推送目标编号重复，请重新保存。",
+      });
+    }
+    seenIds.add(id);
+    const rawLabel = typeof entry.label === "string" ? entry.label.trim() : "";
+    const label =
+      rawLabel.length > 0 ? rawLabel.slice(0, MAX_BARK_TARGET_LABEL_LENGTH) : `设备 ${index + 1}`;
+    normalized.push({
+      id,
+      label,
+      serverUrl: validatedUrl,
+      enabled: entry.enabled !== false,
+    });
+  }
+  return normalized;
 }
 
 export class BarkPushService extends Context.Service<
   BarkPushService,
   {
     readonly getConfig: Effect.Effect<BarkPublicConfig>;
+    readonly getRecentDeliveries: Effect.Effect<ReadonlyArray<BarkPushDeliveryLogEntry>>;
     readonly saveConfig: (input: {
       readonly notificationEvents?: NotificationEvents | undefined;
       readonly enabled: boolean;
-      readonly serverUrl: string;
+      readonly serverUrl?: string | undefined;
+      readonly targets?: ReadonlyArray<BarkPushTargetInput> | undefined;
     }) => Effect.Effect<BarkPublicConfig, BarkPushValidationError | BarkPushPersistenceError>;
     readonly send: (notification: BarkNotification) => Effect.Effect<BarkDeliveryResult>;
     readonly sendTest: Effect.Effect<BarkDeliveryResult>;
@@ -526,18 +700,47 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
 
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const mutationLock = yield* Semaphore.make(1);
+  const recentDeliveries: BarkPushDeliveryLogEntry[] = [];
+  const recordDelivery = (entry: BarkPushDeliveryLogEntry) => {
+    recentDeliveries.unshift(entry);
+    if (recentDeliveries.length > MAX_RECENT_DELIVERIES) {
+      recentDeliveries.length = MAX_RECENT_DELIVERIES;
+    }
+  };
   const writeUrl = (url: string) =>
     url
       ? secretStore.set(BARK_URL_SECRET_NAME, Buffer.from(url, "utf8"))
       : secretStore.remove(BARK_URL_SECRET_NAME);
-  const persistConfig = ({ serverUrl: _serverUrl, ...snapshot }: BarkConfig) =>
+  const writeTargetSecrets = (targets: ReadonlyArray<BarkStoredTarget> | undefined) =>
+    targets !== undefined && targets.length > 0
+      ? secretStore.set(
+          BARK_TARGETS_SECRET_NAME,
+          Buffer.from(
+            JSON.stringify(
+              targets.map((target) => ({ id: target.id, serverUrl: target.serverUrl })),
+            ),
+            "utf8",
+          ),
+        )
+      : secretStore.remove(BARK_TARGETS_SECRET_NAME);
+  const persistConfig = ({ serverUrl: _serverUrl, targets, ...snapshot }: BarkConfig) =>
     Effect.tryPromise({
-      try: () => writeJsonAtomically(configPath, snapshot, 0o600),
+      try: () =>
+        writeJsonAtomically(
+          configPath,
+          targets !== undefined
+            ? {
+                ...snapshot,
+                targets: targets.map(({ id, label, enabled }) => ({ id, label, enabled })),
+              }
+            : snapshot,
+          0o600,
+        ),
       catch: (cause) => new BarkPushPersistenceError({ cause }),
     });
 
   const stored = yield* Effect.promise(() => loadStoredBarkConfig(configPath));
-  const { legacyUrl, ...metadata } = stored ?? {
+  const { legacyUrl, targetMetadata, ...metadata } = stored ?? {
     enabled: false,
     notificationEvents: DEFAULT_NOTIFICATION_EVENTS,
     updatedAt: nowIsoString(),
@@ -545,13 +748,42 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
   const savedUrl = Option.map(yield* secretStore.get(BARK_URL_SECRET_NAME), (bytes) =>
     Buffer.from(bytes).toString("utf8"),
   );
+  const savedTargetsRaw = yield* secretStore.get(BARK_TARGETS_SECRET_NAME);
+  let loadedTargets: ReadonlyArray<BarkStoredTarget> | undefined;
+  if (stored !== null && targetMetadata !== undefined) {
+    const secretUrls = Option.isSome(savedTargetsRaw)
+      ? decodeStoredTargetSecrets(savedTargetsRaw.value)
+      : new Map<string, string>();
+    const restored: BarkStoredTarget[] = [];
+    for (const item of targetMetadata) {
+      const candidateUrl = secretUrls.get(item.id) ?? "";
+      const check = tryValidateBarkServerUrl(candidateUrl);
+      if (check.ok) {
+        restored.push({ ...item, serverUrl: check.url });
+      }
+    }
+    loadedTargets = restored;
+  }
+
   const candidate = legacyUrl ?? Option.getOrElse(savedUrl, () => "");
   const validated = tryValidateBarkServerUrl(candidate);
-  const serverUrl = validated.ok && stored !== null ? validated.url : "";
+  const primaryFromTargets =
+    loadedTargets?.find((target) => target.enabled)?.serverUrl ??
+    loadedTargets?.[0]?.serverUrl ??
+    "";
+  const serverUrl =
+    loadedTargets !== undefined
+      ? primaryFromTargets
+      : validated.ok && stored !== null
+        ? validated.url
+        : "";
+  const hasActiveTarget =
+    loadedTargets !== undefined ? loadedTargets.some((target) => target.enabled) : serverUrl !== "";
   let currentConfig: BarkConfig = {
     ...metadata,
-    enabled: metadata.enabled && serverUrl !== "",
+    enabled: metadata.enabled && hasActiveTarget,
     serverUrl,
+    ...(loadedTargets === undefined ? {} : { targets: loadedTargets }),
   };
   if (legacyUrl !== undefined) {
     yield* writeUrl(serverUrl).pipe(
@@ -592,77 +824,128 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
   );
 
   const getConfig: BarkPushService["Service"]["getConfig"] = Effect.sync(() =>
-    toPublicConfig(currentConfig),
+    toPublicConfig(currentConfig, recentDeliveries),
   );
+
+  const getRecentDeliveries: BarkPushService["Service"]["getRecentDeliveries"] = Effect.sync(() => [
+    ...recentDeliveries,
+  ]);
 
   const saveConfig: BarkPushService["Service"]["saveConfig"] = Effect.fn(
     "BarkPushService.saveConfig",
   )(
     function* (input) {
-      const trimmedUrl = input.serverUrl.trim();
-      if (input.enabled && trimmedUrl.length === 0) {
-        return yield* new BarkPushValidationError({
-          message: "启用 Bark 推送前请先填写 Bark 推送地址。",
-        });
-      }
-
+      let nextTargets: ReadonlyArray<BarkStoredTarget> | undefined;
       let normalizedUrl = "";
-      if (trimmedUrl.length > 0) {
-        normalizedUrl = yield* Effect.try({
-          try: () => validateBarkServerUrl(trimmedUrl),
+
+      if (input.targets !== undefined) {
+        nextTargets = yield* Effect.try({
+          try: () => validateAndNormalizeTargets(input.targets!),
           catch: (error) =>
             isBarkPushValidationError(error)
               ? error
               : new BarkPushValidationError({
-                  message: error instanceof Error ? error.message : "Bark 推送地址无效。",
+                  message: error instanceof Error ? error.message : "Bark 推送目标无效。",
                 }),
         });
+        const enabledTargets = nextTargets.filter((target) => target.enabled);
+        if (input.enabled && enabledTargets.length === 0) {
+          return yield* new BarkPushValidationError({
+            message: "启用 Bark 推送前请至少保留一个已启用的设备地址。",
+          });
+        }
+        normalizedUrl = enabledTargets[0]?.serverUrl ?? nextTargets[0]?.serverUrl ?? "";
+      } else {
+        const trimmedUrl = (input.serverUrl ?? "").trim();
+        if (input.enabled && trimmedUrl.length === 0) {
+          return yield* new BarkPushValidationError({
+            message: "启用 Bark 推送前请先填写 Bark 推送地址。",
+          });
+        }
+        if (trimmedUrl.length > 0) {
+          normalizedUrl = yield* Effect.try({
+            try: () => validateBarkServerUrl(trimmedUrl),
+            catch: (error) =>
+              isBarkPushValidationError(error)
+                ? error
+                : new BarkPushValidationError({
+                    message: error instanceof Error ? error.message : "Bark 推送地址无效。",
+                  }),
+          });
+        }
       }
 
       const nextConfig: BarkConfig = {
         enabled: input.enabled,
         notificationEvents: input.notificationEvents ?? currentConfig.notificationEvents,
         serverUrl: normalizedUrl,
+        ...(nextTargets === undefined ? {} : { targets: nextTargets }),
         updatedAt: DateTime.formatIso(yield* DateTime.now),
         ...(currentConfig.iconUrl === undefined ? {} : { iconUrl: currentConfig.iconUrl }),
       };
-      const previous = yield* secretStore
-        .get(BARK_URL_SECRET_NAME)
-        .pipe(Effect.mapError((cause) => new BarkPushPersistenceError({ cause })));
+      const [previousUrl, previousTargets] = yield* Effect.all([
+        secretStore
+          .get(BARK_URL_SECRET_NAME)
+          .pipe(Effect.mapError((cause) => new BarkPushPersistenceError({ cause }))),
+        secretStore
+          .get(BARK_TARGETS_SECRET_NAME)
+          .pipe(Effect.mapError((cause) => new BarkPushPersistenceError({ cause }))),
+      ]);
+      const restoreSecrets = Effect.all([
+        Option.isSome(previousUrl)
+          ? secretStore.set(BARK_URL_SECRET_NAME, previousUrl.value)
+          : secretStore.remove(BARK_URL_SECRET_NAME),
+        Option.isSome(previousTargets)
+          ? secretStore.set(BARK_TARGETS_SECRET_NAME, previousTargets.value)
+          : secretStore.remove(BARK_TARGETS_SECRET_NAME),
+      ]).pipe(Effect.ignore);
+
       yield* writeUrl(nextConfig.serverUrl).pipe(
+        Effect.andThen(writeTargetSecrets(nextConfig.targets)),
         Effect.andThen(persistConfig(nextConfig)),
-        Effect.tapError(() =>
-          Option.isSome(previous)
-            ? secretStore.set(BARK_URL_SECRET_NAME, previous.value)
-            : secretStore.remove(BARK_URL_SECRET_NAME),
-        ),
+        Effect.tapError(() => restoreSecrets),
         Effect.mapError((cause) =>
           isBarkPushPersistenceError(cause) ? cause : new BarkPushPersistenceError({ cause }),
         ),
       );
       currentConfig = nextConfig;
-      return toPublicConfig(nextConfig);
+      return toPublicConfig(nextConfig, recentDeliveries);
     },
     Effect.uninterruptible,
     mutationLock.withPermit,
   );
 
-  const deliverNotification = Effect.fn("BarkPushService.deliver")(function* (
+  const deliverToTarget = Effect.fn("BarkPushService.deliverToTarget")(function* (
+    target: BarkStoredTarget,
     notification: BarkNotification,
-  ): Effect.fn.Return<BarkDeliveryResult> {
-    const config = currentConfig;
-    if (!config.enabled) {
-      return { ok: false, statusCode: null, error: "Bark 推送尚未启用。" };
-    }
-    if (config.serverUrl.length === 0) {
-      return { ok: false, statusCode: null, error: "尚未配置 Bark 推送地址。" };
-    }
-
-    const validated = tryValidateBarkServerUrl(config.serverUrl);
+    serializedBody: string,
+  ): Effect.fn.Return<BarkPushTargetDeliveryResult> {
+    const validated = tryValidateBarkServerUrl(target.serverUrl);
     if (!validated.ok) {
-      return { ok: false, statusCode: null, error: validated.error };
+      const maskedUrl = maskBarkServerUrl(target.serverUrl);
+      const at = DateTime.formatIso(yield* DateTime.now);
+      recordDelivery({
+        id: NodeCrypto.randomUUID(),
+        at,
+        title: truncateText(notification.title, 120),
+        targetId: target.id,
+        targetLabel: target.label,
+        maskedUrl,
+        ok: false,
+        statusCode: null,
+        error: validated.error,
+      });
+      return {
+        targetId: target.id,
+        targetLabel: target.label,
+        maskedUrl,
+        ok: false,
+        statusCode: null,
+        error: validated.error,
+      };
     }
     const validatedUrl = validated.url;
+    const maskedUrl = maskBarkServerUrl(validatedUrl);
 
     const dnsCheck = yield* Effect.promise(() =>
       verifyBarkTargetDns(validatedUrl, {
@@ -672,21 +955,30 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
     );
     if (!dnsCheck.ok) {
       yield* Effect.logWarning("Blocked Bark push delivery by egress DNS check.", {
-        target: maskBarkServerUrl(validatedUrl),
+        target: maskedUrl,
         error: dnsCheck.error,
       });
-      return { ok: false, statusCode: null, error: dnsCheck.error };
+      const at = DateTime.formatIso(yield* DateTime.now);
+      recordDelivery({
+        id: NodeCrypto.randomUUID(),
+        at,
+        title: truncateText(notification.title, 120),
+        targetId: target.id,
+        targetLabel: target.label,
+        maskedUrl,
+        ok: false,
+        statusCode: null,
+        error: dnsCheck.error,
+      });
+      return {
+        targetId: target.id,
+        targetLabel: target.label,
+        maskedUrl,
+        ok: false,
+        statusCode: null,
+        error: dnsCheck.error,
+      };
     }
-
-    const icon = yield* resolveNotificationIconUrl(config);
-    const serializedBody = encodeBarkWirePayloadJson({
-      title: notification.title,
-      body: notification.body,
-      group: BARK_GROUP_NAME,
-      url: notification.url,
-      isArchive: 1,
-      ...(icon === undefined ? {} : { icon }),
-    });
 
     const outcome = yield* Effect.promise(async (fiberSignal): Promise<BarkDeliveryResult> => {
       const attemptDelivery = async (): Promise<{
@@ -770,18 +1062,107 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
       return first.result;
     });
 
+    const at = DateTime.formatIso(yield* DateTime.now);
+    recordDelivery({
+      id: NodeCrypto.randomUUID(),
+      at,
+      title: truncateText(notification.title, 120),
+      targetId: target.id,
+      targetLabel: target.label,
+      maskedUrl,
+      ok: outcome.ok,
+      statusCode: outcome.statusCode,
+      ...(outcome.error === undefined ? {} : { error: outcome.error }),
+    });
+
     if (!outcome.ok) {
       yield* Effect.logWarning("Bark push notification delivery failed.", {
-        target: maskBarkServerUrl(validatedUrl),
+        target: maskedUrl,
         statusCode: outcome.statusCode,
         error: outcome.error,
       });
     }
-    return outcome;
+    return {
+      targetId: target.id,
+      targetLabel: target.label,
+      maskedUrl,
+      ok: outcome.ok,
+      statusCode: outcome.statusCode,
+      ...(outcome.error === undefined ? {} : { error: outcome.error }),
+    };
+  });
+
+  const deliverNotification = Effect.fn("BarkPushService.deliver")(function* (
+    notification: BarkNotification,
+  ): Effect.fn.Return<BarkDeliveryResult> {
+    const config = currentConfig;
+    if (!config.enabled) {
+      return { ok: false, statusCode: null, error: "Bark 推送尚未启用。" };
+    }
+    const activeTargets = resolveEffectiveTargets(config).filter(
+      (target) => target.enabled && target.serverUrl.length > 0,
+    );
+    if (activeTargets.length === 0) {
+      return { ok: false, statusCode: null, error: "尚未配置 Bark 推送地址。" };
+    }
+
+    const icon = yield* resolveNotificationIconUrl(config);
+    const serializedBody = encodeBarkWirePayloadJson({
+      title: notification.title,
+      body: notification.body,
+      group: BARK_GROUP_NAME,
+      url: notification.url,
+      isArchive: 1,
+      ...(icon === undefined ? {} : { icon }),
+    });
+
+    const deliveries = yield* Effect.forEach(
+      activeTargets,
+      (target) => deliverToTarget(target, notification, serializedBody),
+      { concurrency: BARK_DISPATCH_CONCURRENCY },
+    );
+
+    if (deliveries.length === 1) {
+      const single = deliveries[0]!;
+      return {
+        ok: single.ok,
+        statusCode: single.statusCode,
+        ...(single.error === undefined ? {} : { error: single.error }),
+      };
+    }
+
+    const succeeded = deliveries.filter((entry) => entry.ok);
+    const failed = deliveries.filter((entry) => !entry.ok);
+    const firstStatusCode =
+      succeeded[0]?.statusCode ??
+      deliveries.find((entry) => entry.statusCode !== null)?.statusCode ??
+      null;
+    if (failed.length === 0) {
+      return {
+        ok: true,
+        statusCode: firstStatusCode,
+        deliveries,
+      };
+    }
+    const failedSummary = failed
+      .map((entry) => `${entry.targetLabel}：${entry.error ?? "推送失败"}`)
+      .join("；");
+    return {
+      ok: succeeded.length > 0,
+      statusCode: firstStatusCode,
+      error:
+        succeeded.length > 0
+          ? `部分设备推送失败（已送达 ${succeeded.length}/${deliveries.length}）：${failedSummary}`
+          : failedSummary,
+      deliveries,
+    };
   });
 
   const sendTest: BarkPushService["Service"]["sendTest"] = Effect.gen(function* () {
-    if (currentConfig.serverUrl.length === 0) {
+    const activeTargets = resolveEffectiveTargets(currentConfig).filter(
+      (target) => target.enabled && target.serverUrl.length > 0,
+    );
+    if (activeTargets.length === 0) {
       return {
         ok: false,
         statusCode: null,
@@ -804,6 +1185,7 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
 
   return BarkPushService.of({
     getConfig,
+    getRecentDeliveries,
     saveConfig,
     send: deliverNotification,
     sendTest,

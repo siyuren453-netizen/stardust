@@ -102,7 +102,7 @@ export const SYSTEM_METRICS_POLL_LEASE_MS = 25_000;
 
 export const SYSTEM_METRICS_HISTORY_LIMIT = 30;
 
-const SYSTEM_METRICS_DISK_CACHE_TTL_MS = 10_000;
+const SYSTEM_METRICS_DISK_CACHE_TTL_MS = 60_000;
 
 const SYSTEM_METRICS_TOP_PROCESS_LIMIT = 8;
 
@@ -422,7 +422,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
     });
   };
 
-  const collectAndPublish = sampleLock.withPermits(1)(
+  const collect = sampleLock.withPermits(1)(
     Effect.gen(function* () {
       const startNowMs = yield* Clock.currentTimeMillis;
       if (lastSampledAtMs !== null && startNowMs - lastSampledAtMs > IDLE_RESET_THRESHOLD_MS) {
@@ -637,6 +637,20 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
       return payload;
     }),
   );
+
+  let sampling: Effect.Effect<SystemMetricsPayload> | undefined;
+  const collectAndPublish = Effect.suspend(() => {
+    if (sampling !== undefined) return sampling;
+    const current = collect.pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          sampling = undefined;
+        }),
+      ),
+    );
+    sampling = current;
+    return current;
+  });
 
   const runSamplerLoop = Effect.fn("SystemMetricsService.runSamplerLoop")(function* (
     generation: number,

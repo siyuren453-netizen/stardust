@@ -487,6 +487,11 @@ function toPublicState(
   };
 }
 
+export interface PersonalSyncChangeEvent {
+  readonly version: number;
+  readonly updatedAt: string;
+}
+
 export class PersonalSyncService extends Context.Service<
   PersonalSyncService,
   {
@@ -498,6 +503,7 @@ export class PersonalSyncService extends Context.Service<
       PersonalSyncValidationError | PersonalSyncPersistenceError | PersonalSyncVersionConflict
     >;
     readonly getThoughtTranslatorCredentials: Effect.Effect<PersonalSyncThoughtTranslatorCredentials>;
+    readonly subscribe: (listener: (event: PersonalSyncChangeEvent) => void) => () => void;
   }
 >()("t3/custom/personalSyncService") {}
 
@@ -507,6 +513,24 @@ export const makePersonalSyncServiceForDir = Effect.fn("PersonalSyncService.make
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const syncFilePath = NodePath.join(stateDir, PERSONAL_SYNC_FILE_NAME);
   const mutationLock = yield* Semaphore.make(1);
+  const listeners = new Set<(event: PersonalSyncChangeEvent) => void>();
+
+  const broadcastChange = (event: PersonalSyncChangeEvent) => {
+    for (const listener of listeners) {
+      try {
+        listener(event);
+      } catch {
+        // Isolate listener failures so other subscribers still receive sync notifications.
+      }
+    }
+  };
+
+  const subscribe: PersonalSyncService["Service"]["subscribe"] = (listener) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
 
   let currentRecord: PersistedPersonalSyncRecord = yield* Effect.promise(() =>
     loadStoredPersonalSync(syncFilePath),
@@ -687,6 +711,7 @@ export const makePersonalSyncServiceForDir = Effect.fn("PersonalSyncService.make
 
         currentRecord = nextRecord;
         cachedApiKey = nextApiKey;
+        broadcastChange({ version: nextRecord.version, updatedAt: nextRecord.updatedAt });
         return toPublicState(currentRecord, cachedApiKey.length > 0);
       }).pipe(Effect.uninterruptible),
     );
@@ -696,6 +721,7 @@ export const makePersonalSyncServiceForDir = Effect.fn("PersonalSyncService.make
     getState,
     patchState,
     getThoughtTranslatorCredentials,
+    subscribe,
   });
 });
 

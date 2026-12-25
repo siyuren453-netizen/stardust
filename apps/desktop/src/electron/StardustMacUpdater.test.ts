@@ -95,6 +95,9 @@ interface FakeOptions {
   readonly download?: Buffer;
   readonly extracted?: { bundleId?: string; version?: string; apps?: number };
   readonly codesignFails?: boolean;
+  readonly signedLocally?: boolean;
+  readonly localIdentityInKeychain?: boolean;
+  readonly resign?: "ok" | "fails" | "fails-and-breaks-signature";
   readonly runningVersion?: string;
   readonly appPath?: (home: string) => string;
   readonly confirmInstallerLaunch?: () => Promise<void>;
@@ -114,6 +117,7 @@ function makeFixture(options: FakeOptions = {}) {
   const events: Array<{ name: string; payload: unknown }> = [];
   let quitCount = 0;
   let willQuit: (() => void) | undefined;
+  let signatureBroken = false;
 
   const deps: StardustMacUpdaterDeps = {
     buildInfo: {
@@ -149,8 +153,26 @@ function makeFixture(options: FakeOptions = {}) {
         return NodeFS.readFileSync(args[5]!, "utf8");
       }
       if (file === "/usr/bin/codesign") {
-        if (options.codesignFails) throw new Error("a sealed resource is missing or invalid");
+        if (args[1]?.startsWith("-R=")) {
+          if (options.signedLocally) return "";
+          throw new Error("code failed to satisfy specified code requirement(s)");
+        }
+        if (args[0] === "--force") {
+          if (options.resign === "fails-and-breaks-signature") signatureBroken = true;
+          if (options.resign !== undefined && options.resign !== "ok") {
+            throw new Error("errSecInternalComponent");
+          }
+          return "";
+        }
+        if (options.codesignFails || signatureBroken) {
+          throw new Error("a sealed resource is missing or invalid");
+        }
         return "";
+      }
+      if (file === "/usr/bin/security") {
+        return options.localIdentityInKeychain
+          ? '  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Glimmer Local Code Signer"\n     1 valid identities found\n'
+          : "     0 valid identities found\n";
       }
       if (file === "/usr/bin/xattr") {
         if (args[0] === "-p") throw new Error("No such xattr: com.apple.quarantine");
@@ -287,6 +309,7 @@ describe("StardustMacUpdater download", () => {
       });
       expect(fixture.execs).toEqual([
         `plutil -extract CFBundleIdentifier`,
+        `codesign --verify -R=certificate leaf[subject.CN] = "Glimmer Local Code Signer"`,
         `ditto -x -k`,
         `plutil -extract CFBundleIdentifier`,
         `codesign --verify --deep`,
@@ -406,6 +429,69 @@ describe("StardustMacUpdater download", () => {
         expect(NodeFS.readdirSync(fixture.paths.cacheRoot)).toEqual([]);
         expect(fixture.events.some((event) => event.name === "update-downloaded")).toBe(false);
       }
+    }),
+  );
+
+  it.effect("re-signs the update with the local certificate the installed app uses", () =>
+    Effect.gen(function* () {
+      const fixture = makeFixture({ signedLocally: true, localIdentityInKeychain: true });
+      yield* fixture.run(fixture.service.checkForUpdates);
+      expect(Exit.isSuccess(yield* fixture.run(fixture.service.downloadUpdate))).toBe(true);
+      expect(fixture.execs).toEqual([
+        `plutil -extract CFBundleIdentifier`,
+        `codesign --verify -R=certificate leaf[subject.CN] = "Glimmer Local Code Signer"`,
+        `security find-identity -v`,
+        `ditto -x -k`,
+        `plutil -extract CFBundleIdentifier`,
+        `codesign --verify --deep`,
+        `xattr -dr com.apple.quarantine`,
+        `xattr -p com.apple.quarantine`,
+        `codesign --force --deep`,
+      ]);
+      expect(fixture.events.at(-1)?.name).toBe("update-downloaded");
+    }),
+  );
+
+  it.effect(
+    "keeps the downloaded signature when the local certificate is not in the keychain",
+    () =>
+      Effect.gen(function* () {
+        const fixture = makeFixture({ signedLocally: true, localIdentityInKeychain: false });
+        yield* fixture.run(fixture.service.checkForUpdates);
+        expect(Exit.isSuccess(yield* fixture.run(fixture.service.downloadUpdate))).toBe(true);
+        expect(fixture.execs).toContain(`security find-identity -v`);
+        expect(fixture.execs.some((entry) => entry.startsWith("codesign --force"))).toBe(false);
+      }),
+  );
+
+  it.effect("logs a failed local re-sign and refuses the update only if its signature broke", () =>
+    Effect.gen(function* () {
+      const failed = makeFixture({
+        signedLocally: true,
+        localIdentityInKeychain: true,
+        resign: "fails",
+      });
+      yield* failed.run(failed.service.checkForUpdates);
+      expect(Exit.isSuccess(yield* failed.run(failed.service.downloadUpdate))).toBe(true);
+      expect(NodeFS.readFileSync(failed.paths.logPath, "utf8")).toContain(
+        "with Glimmer Local Code Signer failed: errSecInternalComponent",
+      );
+      expect(failed.execs.slice(-2)).toEqual([
+        `codesign --force --deep`,
+        `codesign --verify --deep`,
+      ]);
+
+      const broken = makeFixture({
+        signedLocally: true,
+        localIdentityInKeychain: true,
+        resign: "fails-and-breaks-signature",
+      });
+      yield* broken.run(broken.service.checkForUpdates);
+      expect(causeOf(yield* broken.run(broken.service.downloadUpdate))?.code).toBe(
+        "signature-invalid",
+      );
+      expect(NodeFS.readdirSync(broken.paths.cacheRoot)).toEqual([]);
+      expect(NodeFS.existsSync(NodePath.join(broken.currentAppPath, "Contents"))).toBe(true);
     }),
   );
 

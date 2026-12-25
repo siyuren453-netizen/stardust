@@ -1,30 +1,36 @@
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile mail screen renders localized Chinese/English copy via useLocale */
+/* oxlint-disable t3code/no-untranslated-copy -- custom mobile mail screen renders localized Chinese/English copy via useLocale and gt() */
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import { useLocale } from "gt-react-native";
+import { useGT, useLocale } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
+import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
+import type { AppBarMenuItem } from "../components/ui/AppBar.types";
 import { AppText } from "../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../components/ui/AppSymbol";
+import * as Dialog from "../components/ui/Dialog";
+import { FilePreviewModal, type FilePreviewSource } from "../components/ui/FilePreviewModal";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { WorkspacePageBar } from "../features/layout/workspace/WorkspacePageBar";
 import { useWorkspaceScrollInsets } from "../features/layout/workspace/useWorkspaceScrollInsets";
 import { themeColorWithAlpha } from "../lib/mobileTheme";
 import type { GlimmerPaletteColors } from "../lib/glimmerPalettes";
+import { openOrShareTransferLocalFileAsync } from "./fileTransferScreenPlatform";
 import {
+  downloadMailButlerAttachment,
   formatMailReference,
   readableTextFromDetail,
   translateMailDetail,
   type MailArchiveFolderKey,
+  type MailAttachment,
   type MailDetail,
   type MailAction,
   type MailTranslationResult,
   type MobileCustomApiConnection,
 } from "./mailButlerClient";
-
-const BUTLER_THREAD_ID = "91b7c4d5-eee3-4249-a45a-0110849bcdcb";
+import { classifyMailAttachmentPreviewKind, classifyMailExternalLink } from "./mailButlerHelpers";
 
 function mailCopy(locale: string) {
   const english = locale.toLowerCase().startsWith("en");
@@ -147,18 +153,27 @@ function accentForeground(palette: GlimmerPaletteColors): string {
   return palette["accent-fg-text"] ?? palette.accent;
 }
 
-function safeHtmlDocument(html: string, palette: GlimmerPaletteColors, isDark: boolean): string {
+function safeHtmlDocument(
+  html: string,
+  palette: GlimmerPaletteColors,
+  isDark: boolean,
+  allowRemoteImages = false,
+): string {
   const linkColor = accentForeground(palette);
   const darkOverride = isDark
     ? `#mail-root,#mail-root *{background:transparent!important;background-image:none!important;color:inherit!important;border-color:${palette.border}!important}`
     : "";
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'none';"><meta name="color-scheme" content="${isDark ? "dark" : "light"}"><style>
+  const imgCsp = allowRemoteImages ? "img-src https: http: data: cid:;" : "img-src 'none';";
+  const imgCss = allowRemoteImages
+    ? `#mail-root img[src=""]{display:none!important}#mail-root img{max-width:100%!important;height:auto!important}`
+    : `#mail-root img[src=""],#mail-root img{display:none!important}`;
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; ${imgCsp}"><meta name="color-scheme" content="${isDark ? "dark" : "light"}"><style>
 html,body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:${palette.text}!important;background:${palette.surface}!important;line-height:1.6;margin:0;padding:0;max-width:100%!important;overflow-x:hidden;word-break:break-word}
 #mail-root{display:flow-root;height:auto!important;padding-bottom:16px}
 table,tbody,tr,td,th,div,section,article,pre,blockquote{max-width:100%!important;box-sizing:border-box!important}
 table{width:100%!important;height:auto!important}
 td,th{word-break:break-word!important}
-#mail-root img[src=""],#mail-root img{display:none!important}
+${imgCss}
 ${darkOverride}
 #mail-root a,#mail-root a *{color:${linkColor}!important}
 </style></head><body><div id="mail-root">${html}</div></body></html>`;
@@ -173,6 +188,16 @@ const INJECTED_HEIGHT_SCRIPT = `
   }
   reportHeight();
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(reportHeight).observe(root);
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("click", function (event) {
+      var node = event.target;
+      while (node && node.tagName !== "A") node = node.parentElement;
+      if (node && node.href) {
+        event.preventDefault();
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "link", href: String(node.href) }));
+      }
+    }, true);
+  }
 })(); true;
 `;
 
@@ -184,6 +209,7 @@ export interface MailDetailViewProps {
   readonly actionBusy?: boolean | undefined;
   readonly actionError?: string | null | undefined;
   readonly onAction: (action: MailAction, targetFolder?: MailArchiveFolderKey) => Promise<void>;
+  readonly onHandToButler?: ((detail: MailDetail) => void) | undefined;
   readonly onOpenButlerThread?:
     | ((environmentId: EnvironmentId, threadId: string) => void)
     | undefined;
@@ -192,11 +218,14 @@ export interface MailDetailViewProps {
 }
 
 export function MailDetailView(props: MailDetailViewProps) {
+  const gt = useGT();
   const locale = useLocale();
   const copy = mailCopy(locale);
   const scrollInsets = useWorkspaceScrollInsets();
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [headersExpanded, setHeadersExpanded] = useState(false);
   const [plainText, setPlainText] = useState(!props.detail.htmlBody);
+  const [allowRemoteImages, setAllowRemoteImages] = useState(false);
   const [webViewHeight, setWebViewHeight] = useState(200);
   const [webViewGeneration, setWebViewGeneration] = useState(0);
   const webViewCrashes = useRef(0);
@@ -215,23 +244,40 @@ export function MailDetailView(props: MailDetailViewProps) {
   const [translating, setTranslating] = useState(false);
   const [translationError, setTranslationError] = useState<string | null>(null);
   const translationAbortRef = useRef<AbortController | null>(null);
+  const attachmentAbortRef = useRef<AbortController | null>(null);
+  const [loadingAttachmentIndex, setLoadingAttachmentIndex] = useState<number | null>(null);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [copied, setCopied] = useState(false);
   const warning = containsClaude(props.detail);
+  const hasHtmlImages = Boolean(props.detail.htmlBody && /<img\b/iu.test(props.detail.htmlBody));
   const htmlDocument = useMemo(
     () =>
       props.detail.htmlBody
-        ? safeHtmlDocument(props.detail.htmlBody, props.palette, props.appearance === "dark")
+        ? safeHtmlDocument(
+            props.detail.htmlBody,
+            props.palette,
+            props.appearance === "dark",
+            allowRemoteImages,
+          )
         : null,
-    [props.appearance, props.detail.htmlBody, props.palette],
+    [allowRemoteImages, props.appearance, props.detail.htmlBody, props.palette],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abort the HTTP request when the keyed mail or locale leaves the screen
-  useEffect(() => () => translationAbortRef.current?.abort(), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abort in-flight translation or attachment downloads when leaving the email
+  useEffect(
+    () => () => {
+      translationAbortRef.current?.abort();
+      attachmentAbortRef.current?.abort();
+    },
+    [],
+  );
 
   const action = async (value: MailAction, targetFolder?: MailArchiveFolderKey) => {
     setArchiveOpen(false);
     await props.onAction(value, targetFolder);
   };
+
   const copyReference = async (giveToButler: boolean) => {
     try {
       await Clipboard.setStringAsync(formatMailReference(props.detail));
@@ -241,10 +287,11 @@ export function MailDetailView(props: MailDetailViewProps) {
     } catch {
       setCopied(false);
     }
-    if (giveToButler && props.selectedEnvironmentId) {
-      props.onOpenButlerThread?.(props.selectedEnvironmentId, BUTLER_THREAD_ID);
+    if (giveToButler) {
+      props.onHandToButler?.(props.detail);
     }
   };
+
   const translate = async () => {
     if (!props.connection) return;
     translationAbortRef.current?.abort();
@@ -269,6 +316,147 @@ export function MailDetailView(props: MailDetailViewProps) {
       if (!controller.signal.aborted) setTranslating(false);
     }
   };
+
+  const handleOpenExternalUrl = (rawUrl: string) => {
+    const classified = classifyMailExternalLink(rawUrl, { messageMentionsClaude: warning });
+    if (classified.kind === "ignore" || classified.kind === "blocked") return;
+    if (classified.kind === "claude-risk") {
+      Dialog.alert(
+        gt("High-risk Claude / Anthropic link blocked"),
+        gt(
+          "Opening {host} in a regular browser can trigger IP risk controls. Copy the link to open it in an isolated browser instead.",
+          { host: classified.host },
+        ),
+        [
+          { text: copy("cancel"), style: "cancel" },
+          {
+            text: gt("Copy link"),
+            onPress: () => {
+              void Clipboard.setStringAsync(classified.url).catch(() => undefined);
+            },
+          },
+        ],
+      );
+      return;
+    }
+    Dialog.confirm({
+      title: gt("Open external link?"),
+      message: gt("Open {host} in your browser?\n\n{url}", {
+        host: classified.host,
+        url: classified.url,
+      }),
+      confirmText: gt("Open"),
+      cancelText: copy("cancel"),
+      onConfirm: () => {
+        void Linking.openURL(classified.url).catch(() => undefined);
+      },
+    });
+  };
+
+  const handlePressAttachment = async (attachment: MailAttachment, index: number) => {
+    if (!props.connection || loadingAttachmentIndex !== null) return;
+    const previewKind = classifyMailAttachmentPreviewKind(
+      attachment.filename,
+      attachment.contentType,
+    );
+    attachmentAbortRef.current?.abort();
+    const controller = new AbortController();
+    attachmentAbortRef.current = controller;
+    setLoadingAttachmentIndex(index);
+    setAttachmentError(null);
+    try {
+      const downloaded = await downloadMailButlerAttachment(
+        props.connection,
+        {
+          accountId: props.detail.accountId,
+          uid: props.detail.uid,
+          folder: props.detail.folder,
+          index,
+          filename: attachment.filename,
+          contentType: attachment.contentType,
+          download: previewKind === "other",
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      if (previewKind === "image" || previewKind === "pdf") {
+        setPreviewFile({
+          kind: previewKind,
+          uri: downloaded.localUri,
+          name: downloaded.filename,
+          mimeType: downloaded.contentType,
+          actionsSource: {
+            uri: downloaded.localUri,
+            name: downloaded.filename,
+            mimeType: downloaded.contentType,
+          },
+        });
+      } else {
+        const shareError = await openOrShareTransferLocalFileAsync({
+          localUri: downloaded.localUri,
+          fileName: downloaded.filename,
+          mimeType: downloaded.contentType,
+          dialogTitle: downloaded.filename,
+        });
+        if (shareError) {
+          setAttachmentError(shareError);
+        }
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setAttachmentError(
+          error instanceof Error ? error.message : gt("Could not load attachment."),
+        );
+      }
+    } finally {
+      if (!controller.signal.aborted) setLoadingAttachmentIndex(null);
+    }
+  };
+
+  const senderLabel = props.detail.fromName
+    ? `${props.detail.fromName} <${props.detail.fromEmail}>`
+    : props.detail.fromEmail;
+
+  const moreMenuItems: AppBarMenuItem[] = [
+    {
+      id: "read-toggle",
+      title: props.detail.isRead ? copy("markUnread") : copy("markRead"),
+      icon: "envelope.badge",
+      disabled: Boolean(props.actionBusy),
+      onPress: () => {
+        void action(props.detail.isRead ? "unread" : "read");
+      },
+    },
+    ...(props.detail.folder !== "inbox"
+      ? [
+          {
+            id: "move-inbox",
+            title: copy("moveInbox"),
+            icon: "tray.and.arrow.down",
+            disabled: Boolean(props.actionBusy),
+            onPress: () => {
+              void action("move_to_inbox");
+            },
+          } satisfies AppBarMenuItem,
+        ]
+      : []),
+    {
+      id: "copy-ref",
+      title: copied ? copy("copied") : copy("copy"),
+      icon: "doc.on.doc",
+      onPress: () => {
+        void copyReference(false);
+      },
+    },
+    {
+      id: "butler",
+      title: copy("butler"),
+      icon: "person.crop.circle",
+      onPress: () => {
+        void copyReference(true);
+      },
+    },
+  ];
 
   return (
     <View style={[styles.root, { backgroundColor: props.palette.bg }]}>
@@ -300,7 +488,16 @@ export function MailDetailView(props: MailDetailViewProps) {
             icon: props.detail.isFlagged ? "star.fill" : "star",
             selected: props.detail.isFlagged,
             tintColor: props.detail.isFlagged ? props.palette.accent : props.palette.text,
-            onPress: () => void action(props.detail.isFlagged ? "unflag" : "flag"),
+            onPress: () => {
+              void action(props.detail.isFlagged ? "unflag" : "flag");
+            },
+          },
+        ]}
+        menus={[
+          {
+            title: gt("More actions"),
+            icon: "ellipsis",
+            items: moreMenuItems,
           },
         ]}
       />
@@ -308,7 +505,7 @@ export function MailDetailView(props: MailDetailViewProps) {
         style={scrollInsets}
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 16 }}
+        contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 12 }}
       >
         {warning ? (
           <View
@@ -331,7 +528,7 @@ export function MailDetailView(props: MailDetailViewProps) {
               style={{
                 flex: 1,
                 color: props.palette["warning-text"],
-                fontSize: 15,
+                fontSize: 14,
                 lineHeight: 20,
               }}
             >
@@ -349,100 +546,116 @@ export function MailDetailView(props: MailDetailViewProps) {
           <AppText style={[styles.subject, { color: props.palette.text }]}>
             {props.detail.subject || copy("noSubject")}
           </AppText>
-          <DetailLine
-            label={copy("from")}
-            value={`${props.detail.fromName ? `${props.detail.fromName} ` : ""}<${props.detail.fromEmail}>`}
-            palette={props.palette}
-          />
-          <DetailLine
-            label={copy("account")}
-            value={props.detail.accountEmail}
-            palette={props.palette}
-          />
-          <DetailLine
-            label={copy("to")}
-            value={props.detail.to.join(", ")}
-            palette={props.palette}
-          />
-          {props.detail.cc.length ? (
-            <DetailLine
-              label={copy("cc")}
-              value={props.detail.cc.join(", ")}
-              palette={props.palette}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: headersExpanded }}
+            onPress={() => setHeadersExpanded((value) => !value)}
+            style={styles.compactMetaRow}
+          >
+            <View style={{ flex: 1, gap: 2 }}>
+              <AppText
+                numberOfLines={headersExpanded ? undefined : 1}
+                style={{ color: props.palette.text, fontSize: 14, fontWeight: "600" }}
+              >
+                {senderLabel}
+              </AppText>
+              <AppText
+                style={{
+                  color: props.palette["text-muted"],
+                  fontSize: 12,
+                  fontVariant: ["tabular-nums"],
+                }}
+              >
+                {formatDate(props.detail.date, locale)} · {props.detail.folderLabel}
+              </AppText>
+            </View>
+            <SymbolView
+              name={headersExpanded ? "chevron.up" : "chevron.down"}
+              size={13}
+              tintColor={props.palette["text-muted"]}
             />
+          </Pressable>
+          {headersExpanded ? (
+            <View
+              style={{
+                gap: 6,
+                paddingTop: 8,
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: props.palette.border,
+              }}
+            >
+              <DetailLine
+                label={copy("account")}
+                value={props.detail.accountEmail}
+                palette={props.palette}
+              />
+              <DetailLine
+                label={copy("to")}
+                value={props.detail.to.join(", ")}
+                palette={props.palette}
+              />
+              {props.detail.cc.length ? (
+                <DetailLine
+                  label={copy("cc")}
+                  value={props.detail.cc.join(", ")}
+                  palette={props.palette}
+                />
+              ) : null}
+            </View>
           ) : null}
-          <DetailLine
-            label={copy("message")}
-            value={`${formatDate(props.detail.date, locale)} · ${props.detail.folderLabel}`}
-            palette={props.palette}
-            tabular
-          />
-        </View>
 
-        <View
-          style={[
-            styles.group,
-            { backgroundColor: props.palette.surface, borderColor: props.palette.border },
-          ]}
-        >
           {props.actionError ? (
             <AppText
               accessibilityRole="alert"
-              style={{ color: props.palette.danger, fontSize: 14 }}
+              style={{ color: props.palette.danger, fontSize: 13 }}
             >
               {props.actionError}
             </AppText>
           ) : null}
-          <ActionRow
-            label={props.detail.isRead ? copy("markUnread") : copy("markRead")}
-            icon="envelope.badge"
-            palette={props.palette}
-            onPress={() => void action(props.detail.isRead ? "unread" : "read")}
-            disabled={props.actionBusy}
-          />
-          <ActionRow
-            label={props.detail.isFlagged ? copy("unstar") : copy("star")}
-            icon={props.detail.isFlagged ? "star.fill" : "star"}
-            palette={props.palette}
-            onPress={() => void action(props.detail.isFlagged ? "unflag" : "flag")}
-            disabled={props.actionBusy}
-          />
-          <ActionRow
-            label={copy("archive")}
-            icon="archivebox"
-            palette={props.palette}
-            onPress={() => setArchiveOpen((value) => !value)}
-            disabled={props.actionBusy}
-          />
-          {props.detail.folder !== "inbox" ? (
-            <ActionRow
-              label={copy("moveInbox")}
-              icon="tray.and.arrow.down"
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.compactActionBar}
+          >
+            <CompactActionPill
+              label={props.detail.isRead ? copy("markUnread") : copy("markRead")}
+              icon="envelope.badge"
               palette={props.palette}
-              onPress={() => void action("move_to_inbox")}
+              onPress={() => void action(props.detail.isRead ? "unread" : "read")}
               disabled={props.actionBusy}
             />
-          ) : null}
-          <ActionRow
-            label={copied ? copy("copied") : copy("copy")}
-            icon="doc.on.doc"
-            palette={props.palette}
-            onPress={() => void copyReference(false)}
-          />
-          <ActionRow
-            label={copy("butler")}
-            icon="person.crop.circle"
-            palette={props.palette}
-            onPress={() => void copyReference(true)}
-            last={false}
-          />
-          <ActionRow
-            label={translating ? copy("translating") : copy("translate")}
-            icon="globe"
-            palette={props.palette}
-            onPress={() => void translate()}
-            last
-          />
+            <CompactActionPill
+              label={copy("archive")}
+              icon="archivebox"
+              palette={props.palette}
+              selected={archiveOpen}
+              onPress={() => setArchiveOpen((value) => !value)}
+              disabled={props.actionBusy}
+            />
+            {props.detail.folder !== "inbox" ? (
+              <CompactActionPill
+                label={copy("moveInbox")}
+                icon="tray.and.arrow.down"
+                palette={props.palette}
+                onPress={() => void action("move_to_inbox")}
+                disabled={props.actionBusy}
+              />
+            ) : null}
+            <CompactActionPill
+              label={copy("butler")}
+              icon="person.crop.circle"
+              palette={props.palette}
+              onPress={() => void copyReference(true)}
+            />
+            <CompactActionPill
+              label={copied ? copy("copied") : copy("copy")}
+              icon="doc.on.doc"
+              palette={props.palette}
+              onPress={() => void copyReference(false)}
+            />
+          </ScrollView>
+
           {archiveOpen ? (
             <View
               style={[
@@ -495,31 +708,84 @@ export function MailDetailView(props: MailDetailViewProps) {
             ]}
           >
             <AppText style={[styles.groupTitle, { color: props.palette["text-muted"] }]}>
-              {copy("attachments")}
+              {copy("attachments")} ({props.detail.attachments.length})
             </AppText>
-            {props.detail.attachments.map((attachment) => (
-              <View
-                key={attachment.filename}
-                style={[styles.attachmentRow, { borderTopColor: props.palette.border }]}
+            {attachmentError ? (
+              <AppText
+                accessibilityRole="alert"
+                style={{ color: props.palette.danger, fontSize: 13 }}
               >
-                <SymbolView name="paperclip" size={18} tintColor={props.palette["text-muted"]} />
-                <AppText
-                  style={{ flex: 1, color: props.palette.text, fontSize: 15 }}
-                  numberOfLines={1}
+                {attachmentError}
+              </AppText>
+            ) : null}
+            {props.detail.attachments.map((attachment, index) => {
+              const previewKind = classifyMailAttachmentPreviewKind(
+                attachment.filename,
+                attachment.contentType,
+              );
+              const busy = loadingAttachmentIndex === index;
+              const iconName: AppSymbolName =
+                previewKind === "image"
+                  ? "photo"
+                  : previewKind === "pdf"
+                    ? "doc.text"
+                    : "paperclip";
+              return (
+                <Pressable
+                  // oxlint-disable-next-line react/no-array-index-key -- backend attachment endpoint indexes attachments by 0-based position
+                  key={`${index}:${attachment.filename}`}
+                  testID={`mail-attachment-${index}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    previewKind === "other"
+                      ? gt("Save or share {name}", { name: attachment.filename })
+                      : gt("Preview {name}", { name: attachment.filename })
+                  }
+                  disabled={!props.connection || loadingAttachmentIndex !== null}
+                  onPress={() => void handlePressAttachment(attachment, index)}
+                  style={({ pressed }) => [
+                    styles.attachmentRow,
+                    {
+                      borderTopColor: props.palette.border,
+                      opacity: pressed ? 0.65 : loadingAttachmentIndex !== null && !busy ? 0.5 : 1,
+                    },
+                  ]}
                 >
-                  {attachment.filename}
-                </AppText>
-                <AppText
-                  style={{
-                    color: props.palette["text-muted"],
-                    fontSize: 13,
-                    fontVariant: ["tabular-nums"],
-                  }}
-                >
-                  {formatSize(attachment.size, copy)}
-                </AppText>
-              </View>
-            ))}
+                  {busy ? (
+                    <AppActivityIndicator size="small" color={accentForeground(props.palette)} />
+                  ) : (
+                    <SymbolView
+                      name={iconName}
+                      size={18}
+                      tintColor={accentForeground(props.palette)}
+                    />
+                  )}
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <AppText
+                      style={{ color: props.palette.text, fontSize: 15, fontWeight: "500" }}
+                      numberOfLines={1}
+                    >
+                      {attachment.filename}
+                    </AppText>
+                    <AppText
+                      style={{
+                        color: props.palette["text-muted"],
+                        fontSize: 12,
+                        fontVariant: ["tabular-nums"],
+                      }}
+                    >
+                      {formatSize(attachment.size, copy)} ·{" "}
+                      {previewKind === "other" ? gt("Download / Share") : gt("Preview")}
+                    </AppText>
+                  </View>
+                  <SymbolView
+                    name={previewKind === "other" ? "square.and.arrow.up" : "chevron.right"}
+                    size={15}
+                    tintColor={props.palette["text-muted"]}
+                  />
+                </Pressable>
+              );
+            })}
           </View>
         ) : null}
 
@@ -533,17 +799,56 @@ export function MailDetailView(props: MailDetailViewProps) {
             <AppText style={[styles.groupTitle, { color: props.palette["text-muted"] }]}>
               {copy("message")}
             </AppText>
-            {props.detail.htmlBody ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setPlainText((value) => !value)}
-                style={styles.viewSwitch}
-              >
-                <AppText style={{ color: accentForeground(props.palette), fontSize: 15 }}>
-                  {plainText ? copy("html") : copy("plain")}
-                </AppText>
-              </Pressable>
-            ) : null}
+            <View style={styles.bodyHeaderActions}>
+              {props.detail.htmlBody && !plainText && hasHtmlImages ? (
+                <Pressable
+                  testID="mail-remote-images-toggle"
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: allowRemoteImages }}
+                  onPress={() => setAllowRemoteImages((value) => !value)}
+                  style={[
+                    styles.inlineTogglePill,
+                    {
+                      backgroundColor: allowRemoteImages
+                        ? props.palette["accent-bg"]
+                        : props.palette.fill,
+                    },
+                  ]}
+                >
+                  <SymbolView
+                    name="photo"
+                    size={13}
+                    tintColor={
+                      allowRemoteImages
+                        ? accentForeground(props.palette)
+                        : props.palette["text-muted"]
+                    }
+                  />
+                  <AppText
+                    style={{
+                      color: allowRemoteImages
+                        ? accentForeground(props.palette)
+                        : props.palette["text-muted"],
+                      fontSize: 13,
+                      fontWeight: "500",
+                    }}
+                  >
+                    {allowRemoteImages ? gt("Hide images") : gt("Load external images")}
+                  </AppText>
+                </Pressable>
+              ) : null}
+              {props.detail.htmlBody ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setPlainText((value) => !value)}
+                  style={styles.viewSwitch}
+                >
+                  <AppText style={{ color: accentForeground(props.palette), fontSize: 14 }}>
+                    {plainText ? copy("html") : copy("plain")}
+                  </AppText>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
           {translating || translationError ? (
             <View
@@ -644,22 +949,26 @@ export function MailDetailView(props: MailDetailViewProps) {
             )
           ) : props.detail.htmlBody && !plainText && htmlDocument ? (
             <WebView
-              key={`${props.detail.uid}:${webViewGeneration}`}
+              key={`${props.detail.uid}:${allowRemoteImages ? "img" : "noimg"}:${webViewGeneration}`}
               source={{ html: htmlDocument, baseUrl: "about:blank" }}
               javaScriptEnabled={true}
               injectedJavaScript={INJECTED_HEIGHT_SCRIPT}
               originWhitelist={["about:blank"]}
               setSupportMultipleWindows={false}
-              onShouldStartLoadWithRequest={(request) => request.url === "about:blank"}
+              onShouldStartLoadWithRequest={(request) => {
+                if (request.url === "about:blank") return true;
+                handleOpenExternalUrl(request.url);
+                return false;
+              }}
               onContentProcessDidTerminate={restartWebView}
               onRenderProcessGone={restartWebView}
               onMessage={(event) => {
                 try {
                   const payload: unknown = JSON.parse(event.nativeEvent.data);
+                  if (typeof payload !== "object" || payload === null || !("type" in payload)) {
+                    return;
+                  }
                   if (
-                    typeof payload === "object" &&
-                    payload !== null &&
-                    "type" in payload &&
                     payload.type === "height" &&
                     "value" in payload &&
                     typeof payload.value === "number" &&
@@ -673,9 +982,15 @@ export function MailDetailView(props: MailDetailViewProps) {
                     ) {
                       setWebViewHeight(nextHeight);
                     }
+                  } else if (
+                    payload.type === "link" &&
+                    "href" in payload &&
+                    typeof payload.href === "string"
+                  ) {
+                    handleOpenExternalUrl(payload.href);
                   }
                 } catch {
-                  // Ignore messages that are not height reports from our document.
+                  // Ignore messages that are not structured reports from our document.
                 }
               }}
               scrollEnabled={false}
@@ -691,6 +1006,7 @@ export function MailDetailView(props: MailDetailViewProps) {
           )}
         </View>
       </ScreenScrollView>
+      <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
     </View>
   );
 }
@@ -708,13 +1024,13 @@ function DetailLine({
 }) {
   return (
     <View style={styles.detailLine}>
-      <AppText style={{ width: 76, color: palette["text-muted"], fontSize: 13 }}>{label}</AppText>
+      <AppText style={{ width: 72, color: palette["text-muted"], fontSize: 13 }}>{label}</AppText>
       <AppText
         selectable
         style={{
           flex: 1,
           color: palette.text,
-          fontSize: 15,
+          fontSize: 14,
           ...(tabular ? { fontVariant: ["tabular-nums"] } : null),
         }}
       >
@@ -724,37 +1040,50 @@ function DetailLine({
   );
 }
 
-function ActionRow({
+function CompactActionPill({
   label,
   icon,
   palette,
   onPress,
   disabled,
-  last,
+  selected,
 }: {
   label: string;
   icon: AppSymbolName;
   palette: GlimmerPaletteColors;
   onPress: () => void;
   disabled?: boolean;
-  last?: boolean;
+  selected?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={{ selected, disabled }}
       onPress={onPress}
       disabled={disabled}
       style={({ pressed }) => [
-        styles.actionRow,
-        !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
-        { opacity: pressed ? 0.65 : 1 },
+        styles.actionPill,
+        {
+          backgroundColor: selected ? palette["accent-bg"] : palette.fill,
+          borderColor: selected ? palette.accent : palette.border,
+          opacity: disabled ? 0.45 : pressed ? 0.65 : 1,
+        },
       ]}
     >
-      <SymbolView name={icon} size={19} tintColor={accentForeground(palette)} />
-      <AppText style={{ flex: 1, color: palette.text, fontSize: 17, fontWeight: "600" }}>
+      <SymbolView
+        name={icon}
+        size={15}
+        tintColor={selected ? accentForeground(palette) : palette.text}
+      />
+      <AppText
+        style={{
+          color: selected ? accentForeground(palette) : palette.text,
+          fontSize: 13,
+          fontWeight: "600",
+        }}
+      >
         {label}
       </AppText>
-      <SymbolView name="chevron.right" size={16} tintColor={palette["text-muted"]} />
     </Pressable>
   );
 }
@@ -768,10 +1097,16 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     overflow: "hidden",
     padding: 16,
-    gap: 12,
+    gap: 10,
   },
-  subject: { fontSize: 22, lineHeight: 28, fontWeight: "700" },
-  detailLine: { flexDirection: "row", alignItems: "flex-start", gap: 8, minHeight: 22 },
+  subject: { fontSize: 20, lineHeight: 26, fontWeight: "700" },
+  compactMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 36,
+  },
+  detailLine: { flexDirection: "row", alignItems: "flex-start", gap: 8, minHeight: 20 },
   warning: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -780,7 +1115,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 12,
   },
-  actionRow: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 12 },
+  compactActionBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingTop: 2,
+  },
+  actionPill: {
+    minHeight: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
   archivePanel: {
     marginHorizontal: -16,
     marginBottom: -16,
@@ -799,43 +1148,52 @@ const styles = StyleSheet.create({
   cancelButton: { minHeight: 44, alignItems: "center", justifyContent: "center" },
   groupTitle: { fontSize: 13, lineHeight: 18 },
   attachmentRow: {
-    minHeight: 44,
+    minHeight: 52,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 10,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: 8,
-    marginTop: 4,
   },
   bodyHeader: {
-    minHeight: 32,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
   },
-  viewSwitch: { minHeight: 44, justifyContent: "center", paddingHorizontal: 8 },
-  webView: { borderRadius: 12 },
-  translationModes: {
+  bodyHeaderActions: {
     flexDirection: "row",
-    alignSelf: "flex-start",
-    borderRadius: 999,
-    padding: 3,
-    backgroundColor: "transparent",
+    alignItems: "center",
+    gap: 8,
   },
-  translationMode: {
-    minHeight: 34,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    justifyContent: "center",
+  inlineTogglePill: {
+    minHeight: 32,
+    borderRadius: 16,
+    paddingHorizontal: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
   },
-  translatedSubject: { fontSize: 18, lineHeight: 24, fontWeight: "600" },
-  bilingualBody: { gap: 16 },
-  bilingualParagraph: { gap: 8 },
+  viewSwitch: { minHeight: 36, justifyContent: "center", paddingHorizontal: 4 },
   translationBanner: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    borderRadius: 12,
-    padding: 10,
+    gap: 8,
   },
+  translationModes: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  translationMode: {
+    minHeight: 34,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  translatedSubject: { fontSize: 18, lineHeight: 24, fontWeight: "700" },
+  bilingualBody: { gap: 16 },
+  bilingualParagraph: { gap: 4 },
+  webView: { width: "100%", opacity: 0.99 },
 });

@@ -59,6 +59,7 @@ afterEach(() => {
 
 describe("openTerminalLinkInPreview", () => {
   it("does not report or fall back when opening the preview is interrupted", async () => {
+    linkTargetMocks.preference.mockReturnValue("system");
     const fallbackToBrowser = vi.fn();
     const reportError = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
@@ -92,5 +93,56 @@ describe("openTerminalLinkInPreview", () => {
       environmentId: threadRef.environmentId,
       input: expect.objectContaining({ runtime: "server", zoomFactor: 0.8, colorScheme: "dark" }),
     });
+  });
+
+  it("opens localhost and private network URLs in built-in preview even when preference is system", async () => {
+    linkTargetMocks.preference.mockReturnValue("system");
+    const openPreview = vi.fn<OpenPreviewMutation>(async () =>
+      AsyncResult.failure(Cause.interrupt()),
+    );
+    const fallbackToBrowser = vi.fn();
+
+    for (const url of [
+      "http://localhost:3000/app",
+      "http://127.0.0.1:8080",
+      "http://192.168.1.25:5173",
+    ]) {
+      await openTerminalLinkInPreview({
+        url,
+        threadRef,
+        openPreview,
+        fallbackToBrowser,
+        forceBrowser: false,
+      });
+    }
+
+    expect(openPreview).toHaveBeenCalledTimes(3);
+    expect(fallbackToBrowser).not.toHaveBeenCalled();
+  });
+
+  it("falls back to external browser for public URLs when preference is system or when forceBrowser is true", async () => {
+    linkTargetMocks.preference.mockReturnValue("system");
+    const openPreview = vi.fn<OpenPreviewMutation>(async () =>
+      AsyncResult.failure(Cause.interrupt()),
+    );
+    const fallbackToBrowser = vi.fn();
+
+    await openTerminalLinkInPreview({
+      url: "https://example.com/docs",
+      threadRef,
+      openPreview,
+      fallbackToBrowser,
+      forceBrowser: false,
+    });
+    await openTerminalLinkInPreview({
+      url: "http://localhost:5173/",
+      threadRef,
+      openPreview,
+      fallbackToBrowser,
+      forceBrowser: true,
+    });
+
+    expect(openPreview).not.toHaveBeenCalled();
+    expect(fallbackToBrowser).toHaveBeenCalledTimes(2);
   });
 });

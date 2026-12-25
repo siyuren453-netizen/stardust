@@ -7,7 +7,6 @@ import {
   resolveFileTransferHostKey,
   type FileTransferAddedDropboxRecord,
 } from "@t3tools/client-runtime/file-transfer/state";
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer manager intentionally uses concise Chinese status and error copy */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 import { useCallback, useSyncExternalStore } from "react";
@@ -15,6 +14,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { m } from "../i18n/messages";
 import type { CustomServerConnection } from "./customHttp";
 import { inferDownloadedFileMimeType } from "./downloadedFiles";
+import { RESUMABLE_UPLOAD_THRESHOLD } from "./resumableUpload";
 import {
   cleanupDocumentPickerSandboxFile,
   isDocumentPickerSandboxUri,
@@ -87,7 +87,12 @@ export interface FileTransferNotice {
 interface PendingTransferFailure {
   readonly fileName: string;
   readonly reason: string;
-  readonly retry: (connection: CustomServerConnection, id: string) => StartedFileTransfer | null;
+  readonly resumableInterrupted?: boolean | undefined;
+  readonly retry: (
+    connection: CustomServerConnection,
+    id: string,
+    options?: { readonly queueWhenBusy?: boolean | undefined },
+  ) => StartedFileTransfer | null;
   readonly onDismiss?: (() => void) | undefined;
 }
 
@@ -99,12 +104,14 @@ interface FailedFileTransfer extends PendingTransferFailure {
 
 export interface FileTransferManagerSnapshot {
   readonly activeTask: ActiveFileTransferTask | null;
+  readonly queuedCount: number;
   readonly lastNotice: FileTransferNotice | null;
   readonly failedTransfers: ReadonlyArray<FailedFileTransfer>;
 }
 
 export interface FileTransferLifecycleSnapshot {
   readonly busy: boolean;
+  readonly queuedCount: number;
   readonly activeTaskId: string | null;
   readonly activeEnvironmentId: EnvironmentId | null;
   readonly activeHostKey: string | null;
@@ -165,18 +172,31 @@ interface ManagedTransferSlot {
   readonly controller: AbortController;
   readonly runGeneration: number;
   readonly retryId: string | undefined;
+  readonly dedupeKey: string | undefined;
   lastProgressEmitAtMs: number;
   lastEmittedProgressPercent: number | null;
 }
 
+interface QueuedHostTransfer {
+  readonly taskId: string;
+  readonly dedupeKey: string | undefined;
+  readonly runGeneration: number;
+  readonly start: () => StartedFileTransfer | null;
+  readonly resolve: (event: FileTransferCompletionEvent) => void;
+  readonly reject: (reason: unknown) => void;
+  readonly promise: Promise<FileTransferCompletionEvent>;
+}
+
 const INITIAL_SNAPSHOT: FileTransferManagerSnapshot = Object.freeze({
   activeTask: null,
+  queuedCount: 0,
   lastNotice: null,
   failedTransfers: [],
 });
 
 const INITIAL_LIFECYCLE_SNAPSHOT: FileTransferLifecycleSnapshot = Object.freeze({
   busy: false,
+  queuedCount: 0,
   activeTaskId: null,
   activeEnvironmentId: null,
   activeHostKey: null,
@@ -197,6 +217,7 @@ const hostLifecycleSnapshots = new Map<string, FileTransferLifecycleSnapshot>();
 const hostStateListeners = new Map<string, Set<() => void>>();
 const hostLifecycleListeners = new Map<string, Set<() => void>>();
 const activeSlotsByHost = new Map<string, ManagedTransferSlot>();
+const pendingQueueByHost = new Map<string, QueuedHostTransfer[]>();
 
 let currentSnapshot: FileTransferManagerSnapshot = INITIAL_SNAPSHOT;
 let currentLifecycleSnapshot: FileTransferLifecycleSnapshot = INITIAL_LIFECYCLE_SNAPSHOT;
@@ -273,9 +294,106 @@ function emitCompletion(event: FileTransferCompletionEvent): void {
   }
 }
 
+function totalQueuedTransferCount(): number {
+  let total = 0;
+  for (const queue of pendingQueueByHost.values()) {
+    total += queue.length;
+  }
+  return total;
+}
+
+function hostQueuedTransferCount(hostKey: string): number {
+  return pendingQueueByHost.get(hostKey)?.length ?? 0;
+}
+
+function enqueueHostTransfer(
+  hostKey: string,
+  dedupeKey: string | undefined,
+  start: () => StartedFileTransfer | null,
+): StartedFileTransfer | null {
+  if (dedupeKey !== undefined) {
+    const active = activeSlotsByHost.get(hostKey);
+    if (active?.dedupeKey === dedupeKey) {
+      return null;
+    }
+    const existingQueued = pendingQueueByHost
+      .get(hostKey)
+      ?.find((entry) => entry.dedupeKey === dedupeKey);
+    if (existingQueued) {
+      return { taskId: existingQueued.taskId, promise: existingQueued.promise };
+    }
+  }
+  const taskId = nextTaskId();
+  const runGeneration = managerGeneration;
+  let resolvePromise!: (event: FileTransferCompletionEvent) => void;
+  let rejectPromise!: (reason: unknown) => void;
+  const promise = new Promise<FileTransferCompletionEvent>((res, rej) => {
+    resolvePromise = res;
+    rejectPromise = rej;
+  });
+  const queue = pendingQueueByHost.get(hostKey) ?? [];
+  queue.push({
+    taskId,
+    dedupeKey,
+    runGeneration,
+    start,
+    resolve: resolvePromise,
+    reject: rejectPromise,
+    promise,
+  });
+  pendingQueueByHost.set(hostKey, queue);
+  const snapshot = hostSnapshots.get(hostKey) ?? INITIAL_SNAPSHOT;
+  setHostSnapshot(hostKey, {
+    ...snapshot,
+    queuedCount: queue.length,
+  });
+  return { taskId, promise };
+}
+
+function drainPendingQueueForHost(hostKey: string, runGeneration: number): void {
+  if (runGeneration !== managerGeneration || activeSlotsByHost.has(hostKey)) return;
+  const queue = pendingQueueByHost.get(hostKey);
+  if (!queue || queue.length === 0) return;
+  while (queue.length > 0 && !activeSlotsByHost.has(hostKey)) {
+    const next = queue.shift()!;
+    if (queue.length === 0) {
+      pendingQueueByHost.delete(hostKey);
+    }
+    if (next.runGeneration !== managerGeneration) {
+      continue;
+    }
+    const snapshot = hostSnapshots.get(hostKey) ?? INITIAL_SNAPSHOT;
+    setHostSnapshot(hostKey, {
+      ...snapshot,
+      queuedCount: hostQueuedTransferCount(hostKey),
+    });
+    const started = next.start();
+    if (started) {
+      void started.promise.then(next.resolve, next.reject);
+      return;
+    }
+  }
+}
+
+function isResumableUploadInterrupt(
+  entry: Pick<FileTransferUploadEntry, "sizeBytes">,
+  options: { readonly aborted?: boolean; readonly statusCode?: number },
+): boolean {
+  if (options.aborted) return true;
+  const isChunkedSize =
+    entry.sizeBytes !== undefined &&
+    entry.sizeBytes !== null &&
+    entry.sizeBytes > RESUMABLE_UPLOAD_THRESHOLD;
+  if (!isChunkedSize) return false;
+  const status = options.statusCode;
+  if (status === undefined) return true;
+  return status >= 500 || status === 408 || status === 409 || status === 429;
+}
+
 function setGlobalSnapshot(next: FileTransferManagerSnapshot): void {
   if (
     currentSnapshot.activeTask === next.activeTask &&
+    currentSnapshot.queuedCount === next.queuedCount &&
     currentSnapshot.lastNotice === next.lastNotice &&
     currentSnapshot.failedTransfers === next.failedTransfers
   ) {
@@ -338,6 +456,7 @@ function setHostSnapshot(
     : currentSnapshot.lastNotice;
   setGlobalSnapshot({
     activeTask: nextGlobalActiveTask,
+    queuedCount: totalQueuedTransferCount(),
     lastNotice: nextGlobalNotice,
     failedTransfers:
       previousFailures === next.failedTransfers
@@ -492,6 +611,7 @@ function finalizeActiveTask(
       hostKey,
       {
         activeTask: null,
+        queuedCount: hostQueuedTransferCount(hostKey),
         lastNotice: notice,
         failedTransfers,
       },
@@ -501,6 +621,7 @@ function finalizeActiveTask(
       },
     );
     emitCompletion(event);
+    drainPendingQueueForHost(hostKey, runGeneration);
   }
 
   return event;
@@ -705,10 +826,31 @@ export function retryFailedFileTransfer(
   hostKey: string | null,
   id: string,
   connection: CustomServerConnection | null,
+  options?: { readonly queueWhenBusy?: boolean | undefined },
 ): StartedFileTransfer | null {
-  if (hostKey === null || connection === null || activeSlotsByHost.has(hostKey)) return null;
+  if (hostKey === null || connection === null) return null;
+  if (!options?.queueWhenBusy && activeSlotsByHost.has(hostKey)) return null;
   const failure = hostSnapshots.get(hostKey)?.failedTransfers.find((entry) => entry.id === id);
-  return failure?.retry(connection, id) ?? null;
+  return failure?.retry(connection, id, options) ?? null;
+}
+
+export function resumeInterruptedUploadsForHost(
+  hostKey: string | null,
+  connection: CustomServerConnection | null,
+): number {
+  if (hostKey === null || connection === null) return 0;
+  const snapshot = hostSnapshots.get(hostKey);
+  if (!snapshot || snapshot.failedTransfers.length === 0) return 0;
+  const interrupted = snapshot.failedTransfers.filter(
+    (entry) => entry.direction === "upload" && entry.resumableInterrupted === true,
+  );
+  if (interrupted.length === 0) return 0;
+  let resumed = 0;
+  for (const failure of interrupted) {
+    const started = failure.retry(connection, failure.id, { queueWhenBusy: true });
+    if (started !== null) resumed += 1;
+  }
+  return resumed;
 }
 
 export function cancelActiveFileTransfer(hostKey?: string | null): boolean {
@@ -741,6 +883,7 @@ export function cancelActiveFileTransfer(hostKey?: string | null): boolean {
 function beginManagedTransfer(
   initialTask: ActiveFileTransferTask,
   retryId?: string,
+  dedupeKey?: string,
 ): ManagedTransferSlot {
   const controller = new AbortController();
   const runGeneration = managerGeneration;
@@ -751,6 +894,7 @@ function beginManagedTransfer(
     controller,
     runGeneration,
     retryId,
+    dedupeKey,
     lastProgressEmitAtMs: managerNowMs(),
     lastEmittedProgressPercent: initialTask.percent,
   };
@@ -761,6 +905,7 @@ function beginManagedTransfer(
     initialTask.hostKey,
     {
       activeTask: initialTask,
+      queuedCount: hostQueuedTransferCount(initialTask.hostKey),
       lastNotice: null,
       failedTransfers:
         hostSnapshots.get(initialTask.hostKey)?.failedTransfers ?? INITIAL_SNAPSHOT.failedTransfers,
@@ -788,12 +933,19 @@ export function startDropboxUploadBatch(input: {
   readonly sourceClient: FileTransferSourceClient;
   readonly transport?: MobileFileTransferUploadTransport | undefined;
   readonly retryId?: string;
+  readonly queueWhenBusy?: boolean | undefined;
 }): StartedFileTransfer | null {
   const firstEntry = input.entries[0];
   const environmentId = resolveFileTransferEnvironmentId(input.environmentId, input.connection);
   const hostKey = resolveFileTransferHostKey(input.environmentId, input.connection);
-  if (!input.connection || !firstEntry || hostKey === null || activeSlotsByHost.has(hostKey)) {
+  if (!input.connection || !firstEntry || hostKey === null) {
     return null;
+  }
+  if (activeSlotsByHost.has(hostKey)) {
+    if (!input.queueWhenBusy) return null;
+    return enqueueHostTransfer(hostKey, undefined, () =>
+      startDropboxUploadBatch({ ...input, queueWhenBusy: false }),
+    );
   }
 
   const connection = input.connection;
@@ -822,14 +974,25 @@ export function startDropboxUploadBatch(input: {
     let currentEntry = firstEntry;
     const failures: PendingTransferFailure[] = [];
     const failedEntryUris = new Set<string>();
-    const recordFailure = (entry: FileTransferUploadEntry, reason: string) => {
+    const recordFailure = (
+      entry: FileTransferUploadEntry,
+      reason: string,
+      resumableInterrupted = false,
+    ) => {
       lastError = reason;
       failedEntryUris.add(entry.uri);
       failures.push({
         fileName: entry.name,
         reason,
-        retry: (connection, id) =>
-          startDropboxUploadBatch({ ...input, connection, entries: [entry], retryId: id }),
+        ...(resumableInterrupted ? { resumableInterrupted: true } : {}),
+        retry: (connection, id, options) =>
+          startDropboxUploadBatch({
+            ...input,
+            connection,
+            entries: [entry],
+            retryId: id,
+            queueWhenBusy: options?.queueWhenBusy,
+          }),
         onDismiss: () => cleanupUploadedEntrySandboxCopy(entry),
       });
     };
@@ -893,7 +1056,14 @@ export function startDropboxUploadBatch(input: {
           cancelledFromIndex = index;
           break;
         } else {
-          recordFailure(entry, result.aborted ? "上传中断，请重试。" : result.error);
+          recordFailure(
+            entry,
+            result.aborted ? m(msg("Upload interrupted. Try again.")) : result.error,
+            isResumableUploadInterrupt(entry, {
+              aborted: result.aborted,
+              statusCode: result.statusCode,
+            }),
+          );
         }
       }
     } catch (error) {
@@ -903,7 +1073,10 @@ export function startDropboxUploadBatch(input: {
       } else {
         recordFailure(
           currentEntry,
-          error instanceof Error ? error.message : "文件上传失败，请检查网络连接。",
+          error instanceof Error
+            ? error.message
+            : m(msg("File upload failed. Check your network connection.")),
+          isResumableUploadInterrupt(currentEntry, {}),
         );
       }
     }
@@ -923,7 +1096,7 @@ export function startDropboxUploadBatch(input: {
                   { count: successCount },
                 ),
               )
-            : "已取消文件上传。",
+            : m(msg("File upload cancelled.")),
         fileName: lastUploadedName,
         refreshDropbox: successCount > 0,
         addedDropboxItems: addedItems,
@@ -939,7 +1112,12 @@ export function startDropboxUploadBatch(input: {
         tone: "danger",
         message:
           successCount > 0
-            ? `已成功上传 ${successCount} 个文件，部分失败：${lastError}`
+            ? m(
+                msg(
+                  "Uploaded {count, plural, one {{count} file} other {{count} files}}, with failures: {error}",
+                  { count: successCount, error: lastError },
+                ),
+              )
             : lastError,
         fileName: lastUploadedName,
         refreshDropbox: successCount > 0,
@@ -974,18 +1152,19 @@ export function startHostFsUploadBatch(input: {
   readonly maxFileBytes?: number | undefined;
   readonly transport?: MobileFileTransferUploadTransport | undefined;
   readonly retryId?: string;
+  readonly queueWhenBusy?: boolean | undefined;
 }): StartedFileTransfer | null {
   const firstEntry = input.entries[0];
   const environmentId = resolveFileTransferEnvironmentId(input.environmentId, input.connection);
   const hostKey = resolveFileTransferHostKey(input.environmentId, input.connection);
-  if (
-    !input.connection ||
-    !input.targetDir ||
-    !firstEntry ||
-    hostKey === null ||
-    activeSlotsByHost.has(hostKey)
-  ) {
+  if (!input.connection || !input.targetDir || !firstEntry || hostKey === null) {
     return null;
+  }
+  if (activeSlotsByHost.has(hostKey)) {
+    if (!input.queueWhenBusy) return null;
+    return enqueueHostTransfer(hostKey, undefined, () =>
+      startHostFsUploadBatch({ ...input, queueWhenBusy: false }),
+    );
   }
 
   const connection = input.connection;
@@ -1017,14 +1196,25 @@ export function startHostFsUploadBatch(input: {
     let currentEntry = firstEntry;
     const failures: PendingTransferFailure[] = [];
     const failedEntryUris = new Set<string>();
-    const recordFailure = (entry: FileTransferUploadEntry, reason: string) => {
+    const recordFailure = (
+      entry: FileTransferUploadEntry,
+      reason: string,
+      resumableInterrupted = false,
+    ) => {
       lastError = reason;
       failedEntryUris.add(entry.uri);
       failures.push({
         fileName: entry.name,
         reason,
-        retry: (connection, id) =>
-          startHostFsUploadBatch({ ...input, connection, entries: [entry], retryId: id }),
+        ...(resumableInterrupted ? { resumableInterrupted: true } : {}),
+        retry: (connection, id, options) =>
+          startHostFsUploadBatch({
+            ...input,
+            connection,
+            entries: [entry],
+            retryId: id,
+            queueWhenBusy: options?.queueWhenBusy,
+          }),
         onDismiss: () => cleanupUploadedEntrySandboxCopy(entry),
       });
     };
@@ -1086,7 +1276,14 @@ export function startHostFsUploadBatch(input: {
           cancelledFromIndex = index;
           break;
         } else {
-          recordFailure(entry, result.aborted ? "上传中断，请重试。" : result.error);
+          recordFailure(
+            entry,
+            result.aborted ? m(msg("Upload interrupted. Try again.")) : result.error,
+            isResumableUploadInterrupt(entry, {
+              aborted: result.aborted,
+              statusCode: result.statusCode,
+            }),
+          );
         }
       }
     } catch (error) {
@@ -1096,7 +1293,10 @@ export function startHostFsUploadBatch(input: {
       } else {
         recordFailure(
           currentEntry,
-          error instanceof Error ? error.message : "上传到电脑目录失败，请检查网络连接。",
+          error instanceof Error
+            ? error.message
+            : m(msg("Upload to computer folder failed. Check your network connection.")),
+          isResumableUploadInterrupt(currentEntry, {}),
         );
       }
     }
@@ -1118,7 +1318,7 @@ export function startHostFsUploadBatch(input: {
                   { count: successCount, path: targetDir },
                 ),
               )
-            : "已取消文件上传。",
+            : m(msg("File upload cancelled.")),
         fileName: lastSavedName,
         refreshHostDir,
         failures,
@@ -1133,7 +1333,12 @@ export function startHostFsUploadBatch(input: {
         tone: "danger",
         message:
           successCount > 0
-            ? `已成功上传 ${successCount} 个文件，部分失败：${lastError}`
+            ? m(
+                msg(
+                  "Uploaded {count, plural, one {{count} file} other {{count} files}}, with failures: {error}",
+                  { count: successCount, error: lastError },
+                ),
+              )
             : lastError,
         fileName: lastSavedName,
         refreshHostDir,
@@ -1171,11 +1376,19 @@ export function startDropboxDownload(input: {
   readonly item: FileTransferItem;
   readonly transport?: MobileFileTransferDownloadTransport | undefined;
   readonly retryId?: string;
+  readonly queueWhenBusy?: boolean | undefined;
 }): StartedFileTransfer | null {
   const environmentId = resolveFileTransferEnvironmentId(input.environmentId, input.connection);
   const hostKey = resolveFileTransferHostKey(input.environmentId, input.connection);
-  if (!input.connection || hostKey === null || activeSlotsByHost.has(hostKey)) {
+  if (!input.connection || hostKey === null) {
     return null;
+  }
+  const dedupeKey = `dropbox-download:${input.item.id}`;
+  if (activeSlotsByHost.has(hostKey)) {
+    if (!input.queueWhenBusy) return null;
+    return enqueueHostTransfer(hostKey, dedupeKey, () =>
+      startDropboxDownload({ ...input, queueWhenBusy: false }),
+    );
   }
 
   const connection = input.connection;
@@ -1193,7 +1406,11 @@ export function startDropboxDownload(input: {
     initialTotalBytes: item.sizeBytes,
     startedAtMs,
   });
-  const { taskId, controller, runGeneration } = beginManagedTransfer(initialTask, input.retryId);
+  const { taskId, controller, runGeneration } = beginManagedTransfer(
+    initialTask,
+    input.retryId,
+    dedupeKey,
+  );
 
   const promise = (async (): Promise<FileTransferCompletionEvent> => {
     const fail = (reason: string) => {
@@ -1203,7 +1420,7 @@ export function startDropboxDownload(input: {
         scope: "dropbox",
         status: cancelled ? "cancelled" : "failed",
         tone: cancelled ? "default" : "danger",
-        message: cancelled ? "已取消下载。" : reason,
+        message: cancelled ? m(msg("Download cancelled.")) : reason,
         fileName: item.name,
         failures: cancelled
           ? []
@@ -1211,8 +1428,13 @@ export function startDropboxDownload(input: {
               {
                 fileName: item.name,
                 reason,
-                retry: (connection, id) =>
-                  startDropboxDownload({ ...input, connection, retryId: id }),
+                retry: (connection, id, options) =>
+                  startDropboxDownload({
+                    ...input,
+                    connection,
+                    retryId: id,
+                    queueWhenBusy: options?.queueWhenBusy,
+                  }),
               },
             ],
       });
@@ -1228,18 +1450,25 @@ export function startDropboxDownload(input: {
         },
       });
 
-      if (!result.ok) return fail(result.aborted ? "下载中断，请重试。" : result.error);
+      if (!result.ok) {
+        return fail(result.aborted ? m(msg("Download interrupted. Try again.")) : result.error);
+      }
 
       const mimeType = item.mimeType || inferDownloadedFileMimeType(result.fileName);
       const savedLocation = result.localUri.startsWith("content://media/")
-        ? "系统下载/Glimmer"
-        : "「已下载」列表";
+        ? m(msg("Downloads/Glimmer"))
+        : m(msg("Downloads"));
       return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
         direction: "download",
         scope: "dropbox",
         status: "completed",
         tone: "default",
-        message: `已保存「${result.fileName}」到${savedLocation}，随时可重新打开或删除。`,
+        message: m(
+          msg("Saved “{name}” to {location}. You can open or delete it anytime.", {
+            name: result.fileName,
+            location: savedLocation,
+          }),
+        ),
         fileName: result.fileName,
         refreshDownloads: true,
         downloadedFile: {
@@ -1250,7 +1479,11 @@ export function startDropboxDownload(input: {
         },
       });
     } catch (error) {
-      return fail(error instanceof Error ? error.message : "文件下载失败，请检查网络连接。");
+      return fail(
+        error instanceof Error
+          ? error.message
+          : m(msg("File download failed. Check your network connection.")),
+      );
     }
   })();
 
@@ -1264,16 +1497,19 @@ export function startHostFsDownload(input: {
   readonly mimeType?: string | undefined;
   readonly transport?: MobileFileTransferDownloadTransport | undefined;
   readonly retryId?: string;
+  readonly queueWhenBusy?: boolean | undefined;
 }): StartedFileTransfer | null {
   const environmentId = resolveFileTransferEnvironmentId(input.environmentId, input.connection);
   const hostKey = resolveFileTransferHostKey(input.environmentId, input.connection);
-  if (
-    !input.connection ||
-    input.entry.kind !== "file" ||
-    hostKey === null ||
-    activeSlotsByHost.has(hostKey)
-  ) {
+  if (!input.connection || input.entry.kind !== "file" || hostKey === null) {
     return null;
+  }
+  const dedupeKey = `host-fs-download:${input.entry.path}`;
+  if (activeSlotsByHost.has(hostKey)) {
+    if (!input.queueWhenBusy) return null;
+    return enqueueHostTransfer(hostKey, dedupeKey, () =>
+      startHostFsDownload({ ...input, queueWhenBusy: false }),
+    );
   }
 
   const connection = input.connection;
@@ -1292,7 +1528,11 @@ export function startHostFsDownload(input: {
     initialTotalBytes: entry.size,
     startedAtMs,
   });
-  const { taskId, controller, runGeneration } = beginManagedTransfer(initialTask, input.retryId);
+  const { taskId, controller, runGeneration } = beginManagedTransfer(
+    initialTask,
+    input.retryId,
+    dedupeKey,
+  );
 
   const promise = (async (): Promise<FileTransferCompletionEvent> => {
     const fail = (reason: string) => {
@@ -1302,7 +1542,7 @@ export function startHostFsDownload(input: {
         scope: "host-fs",
         status: cancelled ? "cancelled" : "failed",
         tone: cancelled ? "default" : "danger",
-        message: cancelled ? "已取消下载。" : reason,
+        message: cancelled ? m(msg("Download cancelled.")) : reason,
         fileName: entry.name,
         failures: cancelled
           ? []
@@ -1310,8 +1550,13 @@ export function startHostFsDownload(input: {
               {
                 fileName: entry.name,
                 reason,
-                retry: (connection, id) =>
-                  startHostFsDownload({ ...input, connection, retryId: id }),
+                retry: (connection, id, options) =>
+                  startHostFsDownload({
+                    ...input,
+                    connection,
+                    retryId: id,
+                    queueWhenBusy: options?.queueWhenBusy,
+                  }),
               },
             ],
       });
@@ -1329,17 +1574,24 @@ export function startHostFsDownload(input: {
         },
       });
 
-      if (!result.ok) return fail(result.aborted ? "下载中断，请重试。" : result.error);
+      if (!result.ok) {
+        return fail(result.aborted ? m(msg("Download interrupted. Try again.")) : result.error);
+      }
 
       const savedLocation = result.localUri.startsWith("content://media/")
-        ? "系统下载/Glimmer"
-        : "「已下载」列表";
+        ? m(msg("Downloads/Glimmer"))
+        : m(msg("Downloads"));
       return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
         direction: "download",
         scope: "host-fs",
         status: "completed",
         tone: "default",
-        message: `已保存「${result.fileName}」到${savedLocation}，随时可重新打开或删除。`,
+        message: m(
+          msg("Saved “{name}” to {location}. You can open or delete it anytime.", {
+            name: result.fileName,
+            location: savedLocation,
+          }),
+        ),
         fileName: result.fileName,
         refreshDownloads: true,
         downloadedFile: {
@@ -1350,7 +1602,11 @@ export function startHostFsDownload(input: {
         },
       });
     } catch (error) {
-      return fail(error instanceof Error ? error.message : "文件下载失败，请检查网络连接。");
+      return fail(
+        error instanceof Error
+          ? error.message
+          : m(msg("File download failed. Check your network connection.")),
+      );
     }
   })();
 
@@ -1363,6 +1619,7 @@ export function __resetFileTransferManagerForTests(): void {
     slot.controller.abort();
   }
   activeSlotsByHost.clear();
+  pendingQueueByHost.clear();
   hostSnapshots.clear();
   hostLifecycleSnapshots.clear();
   hostStateListeners.clear();
@@ -1378,4 +1635,3 @@ export function __resetFileTransferManagerForTests(): void {
   lifecycleListeners.clear();
   completionListeners.clear();
 }
-/* oxlint-enable t3code/no-untranslated-copy */

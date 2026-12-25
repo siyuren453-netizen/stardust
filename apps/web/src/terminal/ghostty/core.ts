@@ -5,7 +5,7 @@ import {
   ghosttyUnshiftedCodepoint,
   loadGhosttyKeyboardLayoutMap,
 } from "./keyCodes";
-import { GhosttyRuntime, loadGhosttyRuntime } from "./runtime";
+import { GhosttyRuntime } from "./runtime";
 
 const GHOSTTY_SUCCESS = 0;
 const GHOSTTY_OUT_OF_SPACE = -3;
@@ -288,7 +288,7 @@ export class GhosttyTerminalCore {
     theme: GhosttyTheme,
     onPtyData: (data: string) => void,
   ): Promise<GhosttyTerminalCore> {
-    const core = new GhosttyTerminalCore(await loadGhosttyRuntime());
+    const core = new GhosttyTerminalCore(await GhosttyRuntime.load());
     try {
       core.initialize(cols, rows, cellWidth, cellHeight, theme, onPtyData);
       return core;
@@ -1064,6 +1064,31 @@ export class GhosttyTerminalCore {
     ]) {
       this.runtime.freeOpaque(slot);
     }
+    this.mouseEvent = 0;
+    this.mouseEventSlot = 0;
+    this.mouseEncoder = 0;
+    this.mouseEncoderSlot = 0;
+    this.keyEvent = 0;
+    this.keyEventSlot = 0;
+    this.keyEncoder = 0;
+    this.keyEncoderSlot = 0;
+    this.rowCellsSlot = 0;
+    this.rowIteratorSlot = 0;
+    this.renderState = 0;
+    this.renderStateSlot = 0;
+    this.terminal = 0;
+    this.terminalSlot = 0;
+    this.ptyWriterId = 0;
+    this.ptyWriter = null;
+    this.style = 0;
+    this.cellQuery = 0;
+    this.scrollbar = 0;
+    this.scratch = 0;
+    this.graphemes = 0;
+    this.graphemeCapacity = 0;
+    this.rows = [];
+    this.rowColors = null;
+    this.keyboardLayoutMap = undefined;
   }
 
   private kittyKeyboardFlags(): number {

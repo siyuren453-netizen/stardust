@@ -1,3 +1,4 @@
+import { DatabaseStorage } from "../persistence/DatabaseStorage.ts";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -19,6 +20,7 @@ import {
   compactSessionDatabase,
   deleteSessionDataThreads,
   getSessionDataOverview,
+  invalidateSessionDataOverview,
   sessionDataCutoff,
   sessionDataProtectedName,
 } from "./sessionDataService.ts";
@@ -29,6 +31,7 @@ export const SESSION_DATA_OVERVIEW_PATH = "/api/custom/session-data/overview";
 export const SESSION_DATA_DELETE_THREADS_PATH = "/api/custom/session-data/delete-threads";
 export const SESSION_DATA_COMPACT_DB_PATH = "/api/custom/session-data/compact-database";
 export const SESSION_DATA_CLEAN_PROVIDER_PATH = "/api/custom/session-data/clean-provider-data";
+export const SESSION_DATA_REQUEST_RECLAIM_PATH = "/api/custom/session-data/request-reclaim";
 
 const headers = { "cache-control": "no-store" } as const;
 const decodeDeleteBody = Schema.decodeUnknownOption(SessionDataDeleteThreadsBody);
@@ -147,9 +150,28 @@ const cleanProviderRoute = HttpRouter.add(
   ),
 );
 
+const requestReclaimRoute = HttpRouter.add(
+  "POST",
+  SESSION_DATA_REQUEST_RECLAIM_PATH,
+  catchRouteErrors(
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      return yield* (yield* DatabaseStorage).requestReclaim.pipe(
+        Effect.andThen(invalidateSessionDataOverview),
+        Effect.as(json(200, { ok: true, scheduled: true })),
+        Effect.catchTags({
+          DatabaseReclaimError: (error) => Effect.succeed(jsonError(409, error.reason)),
+        }),
+      );
+    }),
+    "无法安排离线缩容。",
+  ),
+);
+
 export const layerSessionDataRoute = Layer.mergeAll(
   overviewRoute,
   deleteThreadsRoute,
   compactDbRoute,
+  requestReclaimRoute,
   cleanProviderRoute,
 ).pipe(HttpRouter.provideRequest(layerProjectionMaintenance));

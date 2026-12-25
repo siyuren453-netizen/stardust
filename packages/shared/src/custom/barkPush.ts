@@ -1,11 +1,49 @@
 import type { NotificationEvents } from "@t3tools/contracts/settings";
 
+export interface BarkPushTarget {
+  readonly id: string;
+  readonly label: string;
+  readonly serverUrl: string;
+  readonly maskedUrl: string;
+  readonly enabled: boolean;
+}
+
+export interface BarkPushTargetInput {
+  readonly id?: string | undefined;
+  readonly label?: string | undefined;
+  readonly serverUrl: string;
+  readonly enabled?: boolean | undefined;
+}
+
+export interface BarkPushDeliveryLogEntry {
+  readonly id: string;
+  readonly at: string;
+  readonly title: string;
+  readonly targetId: string;
+  readonly targetLabel: string;
+  readonly maskedUrl: string;
+  readonly ok: boolean;
+  readonly statusCode: number | null;
+  readonly error?: string | undefined;
+}
+
+export interface BarkPushTargetDeliveryResult {
+  readonly targetId: string;
+  readonly targetLabel: string;
+  readonly maskedUrl: string;
+  readonly ok: boolean;
+  readonly statusCode: number | null;
+  readonly error?: string | undefined;
+}
+
 export interface BarkPushConfig {
   readonly notificationEvents?: NotificationEvents | undefined;
   readonly enabled: boolean;
   readonly configured: boolean;
   readonly serverUrl: string;
   readonly maskedUrl: string;
+  readonly targets?: ReadonlyArray<BarkPushTarget> | undefined;
+  readonly recentDeliveries?: ReadonlyArray<BarkPushDeliveryLogEntry> | undefined;
   readonly updatedAt?: string | undefined;
 }
 
@@ -17,6 +55,7 @@ export interface BarkPushTestResult {
   readonly ok: boolean;
   readonly statusCode: number | null;
   readonly error?: string | undefined;
+  readonly deliveries?: ReadonlyArray<BarkPushTargetDeliveryResult> | undefined;
 }
 
 export function normalizeAndValidateBarkUrl(input: string): BarkUrlValidationResult {

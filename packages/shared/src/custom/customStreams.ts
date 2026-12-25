@@ -283,6 +283,8 @@ export const CUSTOM_EVENT_TOPICS = [
   "system-metrics",
   "group-rooms",
   "bots",
+  "mail-butler",
+  "personal-sync",
 ] as const;
 export type CustomEventTopic = (typeof CUSTOM_EVENT_TOPICS)[number];
 

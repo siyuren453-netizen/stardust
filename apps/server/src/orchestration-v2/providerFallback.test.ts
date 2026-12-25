@@ -1,4 +1,11 @@
+import { it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import {
   DEFAULT_MODEL_FALLBACK_CHAINS,
@@ -14,6 +21,7 @@ import {
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import {
+  aiGuardBlockedPortsFromStates,
   attemptedFallbackInstanceIds,
   attemptedFallbackTargets,
   codexQuotaPoolMembers,
@@ -22,12 +30,14 @@ import {
   formatProviderFallbackNoticeMessage,
   isModelCapacityFailure,
   isModelFallbackTriggerFailure,
+  makeAiGuardEgressReader,
   antigravityCrossPoolCandidates,
   modelFallbackCandidates,
   modelFallbackModelSelection,
   planFallbackCandidates,
   providerFallbackCandidates,
   providerFallbackModelSelection,
+  providerInstanceProxyPort,
   rankCodexFallbackCandidates,
 } from "./providerFallback.ts";
 
@@ -1071,4 +1081,179 @@ it("only offers the independent Antigravity pool after quota exhaustion", () => 
     "gpt-oss",
   ]);
   expect(antigravityCrossPoolCandidates("unknown", candidates)).toEqual([]);
+});
+
+describe("aiGuard egress state", () => {
+  it("extracts loopback proxy ports with HTTPS_PROXY > HTTP_PROXY > ALL_PROXY priority", () => {
+    expect(
+      providerInstanceProxyPort({
+        environment: [
+          { name: "ALL_PROXY", value: "http://127.0.0.1:12453", sensitive: false },
+          { name: "HTTP_PROXY", value: "http://localhost:12452", sensitive: false },
+          { name: "HTTPS_PROXY", value: "http://127.0.0.1:12451", sensitive: false },
+        ],
+      }),
+    ).toBe(12451);
+    expect(
+      providerInstanceProxyPort({
+        environment: [{ name: "http_proxy", value: "socks5://localhost:12460", sensitive: false }],
+      }),
+    ).toBe(12460);
+    // Remote proxies and unresolved secret references are ignored.
+    expect(
+      providerInstanceProxyPort({
+        environment: [
+          { name: "HTTPS_PROXY", value: "http://10.0.0.2:12451", sensitive: false },
+          {
+            name: "HTTP_PROXY",
+            value: { $secret: "secret:proxy" } as never,
+            sensitive: true,
+          },
+        ],
+      }),
+    ).toBeNull();
+  });
+
+  it("blocks unready or stale non-standby guard ports and allows healthy ones", () => {
+    const nowMs = Date.parse("2026-12-25T10:00:00.000Z");
+    const claudeSpec = {
+      kind: "claude",
+      directory: "claude-ip-guard",
+      defaultPort: 12451,
+    } as const;
+    const codexSpec = { kind: "codex", directory: "codex-ip-guard" } as const;
+    const blocked = aiGuardBlockedPortsFromStates(
+      [
+        // Blocked claude guard (fresh, ready: false)
+        { spec: claudeSpec, state: { updatedAt: nowMs - 5_000, listenPort: 12451, ready: false } },
+        // Healthy claude guard
+        { spec: claudeSpec, state: { updatedAt: nowMs - 5_000, listenPort: 12453, ready: true } },
+        // Stale guard (> 90s old) -> fail-closed blocked
+        { spec: claudeSpec, state: { updatedAt: nowMs - 95_000, listenPort: 12455, ready: true } },
+        // Future clock skew (> 5s ahead) -> fail-closed blocked
+        { spec: claudeSpec, state: { updatedAt: nowMs + 10_000, listenPort: 12457, ready: true } },
+        // Codex multi-slot guard: active blocked slot is blocked, healthy and standby slots are not
+        {
+          spec: codexSpec,
+          state: {
+            updatedAt: nowMs - 1_000,
+            slots: [
+              { slotId: "slot-1", listenPort: 12461, ready: false },
+              { slotId: "slot-2", listenPort: 12462, ready: true },
+              { slotId: "slot-standby", listenPort: 12463, ready: false, standby: true },
+            ],
+          },
+        },
+      ],
+      nowMs,
+    );
+    expect([...blocked].sort((a, b) => a - b)).toEqual([12451, 12455, 12457, 12461]);
+  });
+
+  effectIt.effect(
+    "reads ~/.orca/*/egress-state.json with mtime caching and silently skips when absent",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-aiguard-home-" });
+        const nowMs = Date.parse("2026-12-25T10:00:00.000Z");
+        let readCount = 0;
+        const countingFs = FileSystem.makeNoop({
+          ...fs,
+          readFileString: (filePath, encoding) =>
+            Effect.sync(() => {
+              if (filePath.endsWith("egress-state.json")) readCount += 1;
+            }).pipe(Effect.andThen(fs.readFileString(filePath, encoding))),
+        });
+
+        const settings = {
+          providerInstances: {
+            [id("claude-blocked")]: {
+              environment: [
+                { name: "HTTPS_PROXY", value: "http://127.0.0.1:12451", sensitive: false },
+              ],
+            },
+            [id("claude-healthy")]: {
+              environment: [
+                { name: "HTTPS_PROXY", value: "http://127.0.0.1:12453", sensitive: false },
+              ],
+            },
+            [id("codex-blocked")]: {
+              environment: [
+                { name: "HTTPS_PROXY", value: "http://127.0.0.1:12461", sensitive: false },
+              ],
+            },
+            [id("direct")]: { environment: [] },
+          },
+        } as unknown as Pick<ServerSettings, "providerInstances">;
+
+        const reader = yield* makeAiGuardEgressReader().pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(FileSystem.FileSystem, countingFs),
+              Layer.succeed(Path.Path, path),
+              Layer.succeed(HostProcess.HomeDirectory, homeDir),
+            ),
+          ),
+        );
+
+        // Missing ~/.orca directory silently returns an empty set.
+        expect([...(yield* reader.readBlockedPorts(nowMs))]).toEqual([]);
+        expect(yield* reader.isInstanceEgressBlocked(settings, id("claude-blocked"), nowMs)).toBe(
+          false,
+        );
+
+        const claudeGuardDir = path.join(homeDir, ".orca", "claude-ip-guard");
+        const codexGuardDir = path.join(homeDir, ".orca", "codex-ip-guard");
+        yield* fs.makeDirectory(claudeGuardDir, { recursive: true });
+        yield* fs.makeDirectory(codexGuardDir, { recursive: true });
+        const claudeStatePath = path.join(claudeGuardDir, "egress-state.json");
+        const codexStatePath = path.join(codexGuardDir, "egress-state.json");
+        yield* fs.writeFileString(
+          claudeStatePath,
+          JSON.stringify({ updatedAt: nowMs - 1_000, listenPort: 12451, ready: false }),
+        );
+        yield* fs.writeFileString(
+          codexStatePath,
+          JSON.stringify({
+            updatedAt: nowMs - 1_000,
+            slots: [
+              { slotId: "slot-1", listenPort: 12461, ready: false },
+              { slotId: "slot-2", listenPort: 12462, ready: true },
+            ],
+          }),
+        );
+
+        const firstBlocked = yield* reader.blockedInstanceIds(
+          settings,
+          [id("claude-blocked"), id("claude-healthy"), id("codex-blocked"), id("direct")],
+          nowMs,
+        );
+        expect([...firstBlocked].sort()).toEqual(["claude-blocked", "codex-blocked"]);
+        const readsAfterFirst = readCount;
+        expect(readsAfterFirst).toBe(2);
+
+        // Repeated check with unchanged file metadata uses cache and does not re-read files.
+        expect(yield* reader.isInstanceEgressBlocked(settings, id("claude-blocked"), nowMs)).toBe(
+          true,
+        );
+        expect(readCount).toBe(readsAfterFirst);
+
+        // Updating the file content (different size/mtime) invalidates the cache and unblocks.
+        yield* fs.writeFileString(
+          claudeStatePath,
+          JSON.stringify({
+            updatedAt: nowMs,
+            listenPort: 12451,
+            ready: true,
+            note: "recovered",
+          }),
+        );
+        expect(yield* reader.isInstanceEgressBlocked(settings, id("claude-blocked"), nowMs)).toBe(
+          false,
+        );
+        expect(readCount).toBe(readsAfterFirst + 1);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

@@ -258,7 +258,6 @@ export function LimitWindows({
                 {quotaWindowLabel(window.label, readUiLocale() === "zh-CN")}
               </span>
               <span className={"ms-auto shrink-0 font-medium text-foreground tabular-nums"}>
-                {remainingPercent(window)}
                 {messages("{remaining}% left", { remaining: remainingPercent(window) })}
               </span>
             </span>

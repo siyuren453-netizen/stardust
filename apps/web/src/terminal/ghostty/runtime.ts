@@ -19,6 +19,8 @@ type TypeLayouts = Readonly<Record<string, TypeLayout>>;
 
 const textDecoder = new TextDecoder();
 
+let typeLayouts: TypeLayouts | undefined;
+
 export class GhosttyRuntime {
   readonly memory: WebAssembly.Memory;
   readonly layouts: TypeLayouts;
@@ -38,18 +40,17 @@ export class GhosttyRuntime {
     this.memory = memory;
     this.memoryView = new DataView(memory.buffer);
     this.memoryU8 = new Uint8Array(memory.buffer);
-    const jsonPointer = this.call("ghostty_type_json");
-    const bytes = new Uint8Array(memory.buffer);
-    let end = jsonPointer;
-    while (end < bytes.length && bytes[end] !== 0) end += 1;
-    this.layouts = JSON.parse(textDecoder.decode(bytes.subarray(jsonPointer, end))) as TypeLayouts;
+    this.layouts = typeLayouts ??= this.readTypeLayouts();
+  }
+
+  private readTypeLayouts(): TypeLayouts {
+    const pointer = this.call("ghostty_type_json");
+    const end = this.memoryU8.indexOf(0, pointer);
+    return JSON.parse(textDecoder.decode(this.memoryU8.subarray(pointer, end))) as TypeLayouts;
   }
 
   static async load(): Promise<GhosttyRuntime> {
-    const response = await fetch(ghosttyWasmUrl);
-    if (!response.ok) {
-      throw new Error(`Unable to load libghostty-vt (${response.status})`);
-    }
+    const [vt, writePty] = await loadModules();
     let instance: WebAssembly.Instance | undefined;
     const imports = {
       env: {
@@ -62,10 +63,9 @@ export class GhosttyRuntime {
         },
       },
     };
-    const result = await WebAssembly.instantiate(await response.arrayBuffer(), imports);
-    instance = result.instance;
-    const runtime = new GhosttyRuntime(result.instance);
-    await runtime.installWritePtyTrampoline();
+    instance = await WebAssembly.instantiate(vt, imports);
+    const runtime = new GhosttyRuntime(instance);
+    await runtime.installWritePtyTrampoline(writePty);
     return runtime;
   }
 
@@ -208,12 +208,8 @@ export class GhosttyRuntime {
     }
   }
 
-  private async installWritePtyTrampoline(): Promise<void> {
-    const response = await fetch(ghosttyWritePtyWasmUrl);
-    if (!response.ok) {
-      throw new Error(`Unable to load the libghostty-vt PTY trampoline (${response.status})`);
-    }
-    const result = await WebAssembly.instantiate(await response.arrayBuffer(), {
+  private async installWritePtyTrampoline(module: WebAssembly.Module): Promise<void> {
+    const instance = await WebAssembly.instantiate(module, {
       env: {
         t3_write_pty: (_terminal: number, userdata: number, pointer: number, length: number) => {
           const writer = this.ptyWriters.get(userdata);
@@ -222,7 +218,7 @@ export class GhosttyRuntime {
         },
       },
     });
-    const trampoline = result.instance.exports.ghostty_write_pty;
+    const trampoline = instance.exports.ghostty_write_pty;
     const table = this.exports.__indirect_function_table;
     if (typeof trampoline !== "function" || !(table instanceof WebAssembly.Table)) {
       throw new Error("libghostty-vt did not expose its callback table");
@@ -235,12 +231,21 @@ export class GhosttyRuntime {
   }
 }
 
-let runtimePromise: Promise<GhosttyRuntime> | null = null;
+// WebAssembly memory can only grow. Share compiled code, never the instance that owns a tab's heap.
+let compiled: Promise<[WebAssembly.Module, WebAssembly.Module]> | undefined;
 
-export function loadGhosttyRuntime(): Promise<GhosttyRuntime> {
-  runtimePromise ??= GhosttyRuntime.load().catch((error) => {
-    runtimePromise = null;
-    throw error;
-  });
-  return runtimePromise;
+async function compile(url: string) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Unable to load libghostty-vt (${response.status})`);
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
+function loadModules() {
+  compiled ??= Promise.all([compile(ghosttyWasmUrl), compile(ghosttyWritePtyWasmUrl)]).catch(
+    (error) => {
+      compiled = undefined;
+      throw error;
+    },
+  );
+  return compiled;
 }

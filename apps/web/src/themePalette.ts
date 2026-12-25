@@ -1996,7 +1996,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
     root.dataset.themeId = palette.id;
     const mode = appearance ?? legacyThemeMode(theme) ?? palette.appearance;
     const selected = getThemeColorsForMode(palette, mode) ?? palette.colors;
-    // The native palette pairs a light button fill with dark ink and uses a separate link color.
+    // The default palette is hand-tuned to match the mobile app and uses a separate link color.
     const colors = palette.id === STARDUST_THEME_ID ? selected : guardThemeColorsContrast(selected);
     for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
       root.style.setProperty(APP_THEME_VARIABLES[role], value);

@@ -1,13 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 import {
+  COMMUNITY_BASE_TAG,
   communityInstallPhase,
   communityReleaseNumber,
   communityUpdateActions,
   desktopCanSelfUpdate,
+  isActiveWorkBlockedMessage,
+  isDesktopUpdateBlockedByActiveWork,
   parseCommunityRelease,
   runCommunityUpdateAndRestart,
 } from "./communityUpdates.logic";
+const shippedVersion = COMMUNITY_BASE_TAG.slice(1);
+const newerVersion = (() => {
+  const [major = 1, minor = 2, patch = 4] = shippedVersion.split(".").map(Number);
+  return `${major}.${minor}.${patch + 1}`;
+})();
 const stardustRelease = (version = "1.0.1") => ({
   tag_name: `v${version}`,
   draft: false,
@@ -59,9 +67,11 @@ describe("community release boundaries", () => {
     expect(communityReleaseNumber("xiaoxin-c48-windows-20261112")).toBeNull();
   });
   it("ignores arbitrary response URLs and builds repository-bound links", () => {
-    const r = parseCommunityRelease(stardustRelease("1.2.5"));
-    expect(r.url).toBe("https://github.com/siyuren453-netizen/stardust/releases/tag/v1.2.5");
-    expect(r.compareUrl).toContain("compare/v1.2.4...v1.2.5");
+    const r = parseCommunityRelease(stardustRelease(newerVersion));
+    expect(r.url).toBe(
+      `https://github.com/siyuren453-netizen/stardust/releases/tag/v${newerVersion}`,
+    );
+    expect(r.compareUrl).toContain(`compare/${COMMUNITY_BASE_TAG}...v${newerVersion}`);
     const legacy = parseCommunityRelease(release());
     expect(legacy.url).toBe(
       "https://github.com/siyuren453-netizen/stardust/releases/tag/xiaoxin-c48-macos-20261112",
@@ -75,6 +85,11 @@ describe("community release boundaries", () => {
   ])("rejects unpublished, preview or incomplete binaries", (r) =>
     expect(() => parseCommunityRelease(r)).toThrow(),
   );
+  it("accepts Glimmer macOS arm64 update zip asset names", () => {
+    const published = stardustRelease("4.2.0");
+    published.assets[0]!.name = "Glimmer-macOS-v4.2.0-arm64.zip";
+    expect(parseCommunityRelease(published).tag).toBe("v4.2.0");
+  });
   it.each(["Stardust-v", "Stardust-", "T3-Stardust-v", "T3-Stardust-"])(
     "accepts current and legacy asset names beginning with %s",
     (prefix) => {
@@ -98,7 +113,7 @@ describe("community checks", () => {
   it("defaults to standard mode, performs credential-free checks, and finds a newer release", async () => {
     const fetch = vi
       .fn()
-      .mockResolvedValue({ ok: true, json: async () => stardustRelease("1.2.5") });
+      .mockResolvedValue({ ok: true, json: async () => stardustRelease(newerVersion) });
     vi.stubGlobal("fetch", fetch);
     const { useCommunityUpdates: s } = await import("./communityUpdates");
     expect(s.getState().mode).toBe("standard");
@@ -111,7 +126,7 @@ describe("community checks", () => {
     await s.getState().check();
     expect(fetch).toHaveBeenCalledTimes(1);
   });
-  it.each(["1.2.4", "1.2.0", "1.0.11", "1.0.2"])(
+  it.each([shippedVersion, "1.2.4", "1.2.0", "1.0.11", "1.0.2"])(
     "does not offer the shipped or an older version (%s) as an upgrade",
     async (version) => {
       vi.stubGlobal(
@@ -180,6 +195,50 @@ describe("community checks", () => {
     const second = await import("./communityUpdates");
     expect(second.useCommunityUpdates.getState().mode).toBe("custom");
   });
+  it("uses the single desktopBridge.checkForUpdate channel on self-updating Mac and Windows desktops without calling fetch", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const available = desktopState({
+      status: "available",
+      currentVersion: "4.1.8",
+      availableVersion: "4.2.0",
+    });
+    const checkForUpdate = vi.fn(async () => ({ checked: true, state: available }));
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        getUpdateState: vi.fn(async () => desktopState({ currentVersion: "4.1.8" })),
+        checkForUpdate,
+      },
+    });
+    const { useCommunityUpdates: s } = await import("./communityUpdates");
+    await s.getState().check(true);
+    expect(checkForUpdate).toHaveBeenCalledTimes(1);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(s.getState().status).toBe("available");
+    expect(s.getState().release?.tag).toBe("v4.2.0");
+  });
+  it("reports single-channel desktop check failures without falling back to fetch", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const failed = desktopState({
+      status: "error",
+      errorContext: "check",
+      message: "GitHub is rate-limiting update checks. Try again later.",
+    });
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        getUpdateState: vi.fn(async () => desktopState()),
+        checkForUpdate: vi.fn(async () => ({ checked: true, state: failed })),
+      },
+    });
+    const { useCommunityUpdates: s } = await import("./communityUpdates");
+    await s.getState().check(true);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(s.getState()).toMatchObject({
+      status: "error",
+      error: "GitHub is rate-limiting update checks. Try again later.",
+    });
+  });
 });
 
 const desktopState = (patch: Partial<DesktopUpdateState> = {}): DesktopUpdateState => ({
@@ -202,7 +261,21 @@ const desktopState = (patch: Partial<DesktopUpdateState> = {}): DesktopUpdateSta
   ...patch,
 });
 
-function fakeBridge(initial: DesktopUpdateState, steps: { check?: DesktopUpdateState } = {}) {
+function fakeBridge(
+  initial: DesktopUpdateState,
+  steps: {
+    check?: DesktopUpdateState;
+    install?: (
+      version?: string,
+      options?: { readonly force?: boolean },
+    ) => {
+      accepted: boolean;
+      completed: boolean;
+      state: DesktopUpdateState;
+      warning?: string;
+    };
+  } = {},
+) {
   let state = initial;
   const listeners = new Set<(next: DesktopUpdateState) => void>();
   const calls: string[] = [];
@@ -235,8 +308,13 @@ function fakeBridge(initial: DesktopUpdateState, steps: { check?: DesktopUpdateS
       );
       return { accepted: true, completed: false, state: downloading };
     }),
-    installUpdate: vi.fn(async (version?: string) => {
-      calls.push(`install ${version}`);
+    installUpdate: vi.fn(async (version?: string, options?: { readonly force?: boolean }) => {
+      calls.push(options?.force ? `install ${version} force` : `install ${version}`);
+      if (steps.install) {
+        const result = steps.install(version, options);
+        state = result.state;
+        return result;
+      }
       return { accepted: true, completed: false, state };
     }),
     onUpdateState: vi.fn((listener: (next: DesktopUpdateState) => void) => {
@@ -301,6 +379,44 @@ describe("one-click update and restart", () => {
       message: "off",
     });
     expect(disabled.calls).toEqual([]);
+  });
+  it("surfaces active-work restart blocks and supports forced restart install", async () => {
+    const warning =
+      "Restart paused. Still running: 1 active task. Wait for the work to finish or force restart to install the update.";
+    const downloaded = desktopState({
+      status: "downloaded",
+      availableVersion: "4.2.0",
+      downloadedVersion: "4.2.0",
+    });
+    const blocked = desktopState({
+      status: "error",
+      errorContext: "install",
+      availableVersion: "4.2.0",
+      downloadedVersion: "4.2.0",
+      message: warning,
+    });
+    expect(isActiveWorkBlockedMessage(warning)).toBe(true);
+    expect(isDesktopUpdateBlockedByActiveWork(blocked)).toBe(true);
+    expect(isDesktopUpdateBlockedByActiveWork(downloaded)).toBe(false);
+
+    const { bridge, calls } = fakeBridge(downloaded, {
+      install: (_version, options) =>
+        options?.force
+          ? { accepted: true, completed: false, state: downloaded }
+          : { accepted: false, completed: false, state: blocked, warning },
+    });
+
+    await expect(runCommunityUpdateAndRestart(bridge)).resolves.toEqual({
+      ok: false,
+      message: warning,
+      blockedByActiveWork: true,
+      version: "4.2.0",
+    });
+    await expect(runCommunityUpdateAndRestart(bridge, { force: true })).resolves.toEqual({
+      ok: true,
+      version: "4.2.0",
+    });
+    expect(calls).toEqual(["install 4.2.0", "install 4.2.0 force"]);
   });
 });
 

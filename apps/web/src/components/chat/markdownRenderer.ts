@@ -4,6 +4,7 @@ import { urlAttributes } from "html-url-attributes";
 import type { ReactElement } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
+import { registerIdleMemoryShrinkCallback } from "../../lib/idleMemoryShrinker";
 import { wordsHast, type WordsHastOptions } from "../../markdown/wordsHast";
 
 export type MarkdownUrlTransform = (url: string, key: string, node: Element) => string;
@@ -41,6 +42,22 @@ function remember(key: string, entry: Rendered) {
     cachedChars -= entrySize(oldest);
   }
 }
+
+function trimMarkdownRenderCache(maxChars = 0): void {
+  const limit = Math.max(0, maxChars);
+  if (limit === 0) {
+    rendered.clear();
+    cachedChars = 0;
+    return;
+  }
+  for (const oldest of rendered.keys()) {
+    if (cachedChars <= limit) break;
+    rendered.delete(oldest);
+    cachedChars -= entrySize(oldest);
+  }
+}
+
+registerIdleMemoryShrinkCallback(() => trimMarkdownRenderCache(0));
 
 /** Renders markdown with Words, keeping one parse cache per option set. */
 export function createMarkdownRenderer({

@@ -1,6 +1,6 @@
 import type { useFileTransferScreenHeaderContent } from "./FileTransferScreenHeader";
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
+import { useGT } from "gt-react-native";
 import { View, ScrollView, StyleSheet, Pressable } from "react-native";
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
@@ -13,33 +13,7 @@ import { hostRootIconName, normalizePathForCompare } from "./fileTransferScreenP
 import type { useFileTransferScreenData } from "./useFileTransferScreenData";
 import type { createFileTransferScreenActions } from "./createFileTransferScreenActions";
 
-export function fileTransferHostSectionContent({
-  tokens,
-  sharedTopHeader,
-  hostRootsLoading,
-  currentHost,
-  hostRoots,
-  normalizedHostPath,
-  navigateHostDirectory,
-  hostBreadcrumbs,
-  hostParentPath,
-  hostListLoading,
-  surface,
-  hostCurrentPath,
-  hostSearchDraft,
-  setHostSearchDraft,
-  hostQueryRef,
-  setHostSearchQuery,
-  hostPathRef,
-  loadHostDirectoryNow,
-  hostSortRef,
-  hostSort,
-  handleHostSortChange,
-  hostTotalCount,
-  visibleHostEntries,
-  hostSkippedCount,
-  hostSearchQuery,
-}: Pick<
+type HostSectionProps = Pick<
   ReturnType<typeof useFileTransferScreenData>,
   | "currentHost"
   | "surface"
@@ -72,8 +46,38 @@ export function fileTransferHostSectionContent({
     readonly sharedTopHeader: ReturnType<
       typeof useFileTransferScreenHeaderContent
     >["sharedTopHeader"];
-  }) {
-  const hostFsHeaderElement = (
+  };
+
+function HostFsHeader(props: HostSectionProps) {
+  const gt = useGT();
+  const {
+    tokens,
+    sharedTopHeader,
+    hostRootsLoading,
+    currentHost,
+    hostRoots,
+    normalizedHostPath,
+    navigateHostDirectory,
+    hostBreadcrumbs,
+    hostParentPath,
+    hostListLoading,
+    surface,
+    hostCurrentPath,
+    hostSearchDraft,
+    setHostSearchDraft,
+    hostQueryRef,
+    setHostSearchQuery,
+    hostPathRef,
+    loadHostDirectoryNow,
+    hostSortRef,
+    hostSort,
+    handleHostSortChange,
+    hostTotalCount,
+    visibleHostEntries,
+    hostSkippedCount,
+  } = props;
+
+  return (
     <View className={cn("gap-3", !tokens && "pb-3")}>
       {sharedTopHeader}
 
@@ -188,7 +192,7 @@ export function fileTransferHostSectionContent({
             <View className="flex-row">
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="返回上级目录"
+                accessibilityLabel={gt("Go to parent folder")}
                 disabled={hostParentPath === null || hostListLoading}
                 onPress={() => {
                   if (hostParentPath !== null) {
@@ -213,12 +217,11 @@ export function fileTransferHostSectionContent({
                   className={cn("font-t3-medium", !tokens && "text-foreground")}
                   style={tokens ? { color: tokens.t1 } : undefined}
                 >
-                  返回上级
+                  {gt("Parent folder")}
                 </AppText>
               </Pressable>
             </View>
 
-            {/* Search & sort */}
             <View className="flex-row flex-wrap items-center gap-2">
               <View className="relative min-w-[144px] flex-1 justify-center">
                 <View
@@ -233,10 +236,10 @@ export function fileTransferHostSectionContent({
                   />
                 </View>
                 <AppTextInput
-                  accessibilityLabel="搜索当前目录"
+                  accessibilityLabel={gt("Search current folder")}
                   value={hostSearchDraft}
                   onChangeText={setHostSearchDraft}
-                  placeholder="搜索当前目录…"
+                  placeholder={gt("Search current folder…")}
                   returnKeyType="search"
                   style={[
                     {
@@ -251,7 +254,7 @@ export function fileTransferHostSectionContent({
                 {hostSearchDraft.length > 0 ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="清空搜索"
+                    accessibilityLabel={gt("Clear search")}
                     onPress={() => {
                       setHostSearchDraft("");
                       hostQueryRef.current = "";
@@ -323,7 +326,7 @@ export function fileTransferHostSectionContent({
                         : undefined
                     }
                   >
-                    最新优先
+                    {gt("Newest")}
                   </AppText>
                 </Pressable>
                 <Pressable
@@ -361,7 +364,7 @@ export function fileTransferHostSectionContent({
                         : undefined
                     }
                   >
-                    按名称
+                    {gt("By name")}
                   </AppText>
                 </Pressable>
               </View>
@@ -380,7 +383,7 @@ export function fileTransferHostSectionContent({
 
           {hostSort === "mtime" && currentHost?.effectiveSort === "name" && !hostListLoading ? (
             <AppText textRole="caption" className="px-4 text-foreground-muted">
-              目录项目过多，当前按名称排序。
+              {gt("Large folder. Sorted by name.")}
             </AppText>
           ) : null}
 
@@ -402,11 +405,17 @@ export function fileTransferHostSectionContent({
                     : undefined
                 }
               >
-                共 {hostTotalCount} 项
                 {hostTotalCount > visibleHostEntries.length
-                  ? `（已加载 ${visibleHostEntries.length}）`
+                  ? gt("{total} items ({loaded} loaded)", {
+                      total: hostTotalCount,
+                      loaded: visibleHostEntries.length,
+                    })
+                  : gt("{total, plural, one {{total} item} other {{total} items}}", {
+                      total: hostTotalCount,
+                    })}
+                {hostSkippedCount > 0
+                  ? ` · ${gt("{count} restricted skipped", { count: hostSkippedCount })}`
                   : ""}
-                {hostSkippedCount > 0 ? `（跳过 ${hostSkippedCount} 个无权限项）` : ""}
               </AppText>
               {hostListLoading ? (
                 <AppActivityIndicator
@@ -421,40 +430,60 @@ export function fileTransferHostSectionContent({
       )}
     </View>
   );
+}
 
-  const hostFsEmptyElement =
-    hostRootsLoading ||
-    currentHost?.rootsError ||
-    currentHost?.listError ? null : hostListLoading ? (
+function HostFsEmpty(props: HostSectionProps) {
+  const gt = useGT();
+  const {
+    tokens,
+    hostRootsLoading,
+    currentHost,
+    hostListLoading,
+    hostCurrentPath,
+    hostSearchQuery,
+  } = props;
+  if (hostRootsLoading || currentHost?.rootsError || currentHost?.listError) {
+    return null;
+  }
+  if (hostListLoading) {
+    return (
       <View className="items-center justify-center py-10">
         <AppActivityIndicator
           color={tokens?.lampText}
           colorClassName={tokens ? undefined : "accent-primary"}
         />
       </View>
-    ) : hostCurrentPath.length > 0 ? (
-      <View
-        className={cn(
-          "items-center gap-2 px-5 py-10",
-          !tokens && "rounded-2xl border border-border-subtle bg-card",
-        )}
-        style={!tokens ? { borderWidth: StyleSheet.hairlineWidth } : undefined}
+    );
+  }
+  if (hostCurrentPath.length === 0) return null;
+  return (
+    <View
+      className={cn(
+        "items-center gap-2 px-5 py-10",
+        !tokens && "rounded-2xl border border-border-subtle bg-card",
+      )}
+      style={!tokens ? { borderWidth: StyleSheet.hairlineWidth } : undefined}
+    >
+      <SymbolView
+        name="folder"
+        size={24}
+        tintColor={tokens?.t3}
+        tintColorClassName={tokens ? undefined : "accent-icon-muted"}
+      />
+      <AppText
+        textRole="footnote"
+        className={cn("font-t3-semibold", !tokens && "text-foreground")}
+        style={tokens ? { fontSize: 17, color: tokens.t1 } : undefined}
       >
-        <SymbolView
-          name="folder"
-          size={24}
-          tintColor={tokens?.t3}
-          tintColorClassName={tokens ? undefined : "accent-icon-muted"}
-        />
-        <AppText
-          textRole="footnote"
-          className={cn("font-t3-semibold", !tokens && "text-foreground")}
-          style={tokens ? { fontSize: 17, color: tokens.t1 } : undefined}
-        >
-          {hostSearchQuery ? "没有匹配的文件或文件夹" : "这个目录是空的"}
-        </AppText>
-      </View>
-    ) : null;
+        {hostSearchQuery ? gt("No matching files or folders") : gt("This folder is empty")}
+      </AppText>
+    </View>
+  );
+}
 
-  return { hostFsHeaderElement, hostFsEmptyElement };
+export function fileTransferHostSectionContent(props: HostSectionProps) {
+  return {
+    hostFsHeaderElement: <HostFsHeader {...props} />,
+    hostFsEmptyElement: <HostFsEmpty {...props} />,
+  };
 }

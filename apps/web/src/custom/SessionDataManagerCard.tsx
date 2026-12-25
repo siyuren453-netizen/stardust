@@ -31,6 +31,7 @@ import { useSessionDataText, type SessionDataCopy } from "./i18n/sessionDataText
 import {
   cleanProviderSessionData,
   compactSessionDatabase,
+  requestSessionReclaim,
   deleteSessionThreads,
   filterSessionThreads,
   formatBytes,
@@ -48,7 +49,7 @@ import {
 type Copy = SessionDataCopy;
 type RetentionKey = "archivedThreadsAfterDays" | "providerSessionDataAfterDays";
 type CleanupAction =
-  | { readonly type: "compact" }
+  | { readonly type: "compact" | "reclaim" }
   | {
       readonly type: "clean";
       readonly bucketIds: readonly CleanableBucketId[];
@@ -277,6 +278,10 @@ async function runCleanup(
   t: Copy,
 ): Promise<string | null> {
   switch (action.type) {
+    case "reclaim": {
+      const result = await requestSessionReclaim(environmentId);
+      return result.ok ? t("scheduled") : null;
+    }
     case "compact": {
       const result = await compactSessionDatabase(environmentId);
       return result.ok ? t("compacted", { size: formatBytes(result.data.freedBytes) }) : null;
@@ -314,7 +319,7 @@ async function runCleanup(
 }
 
 function confirmationCopy(
-  action: Exclude<CleanupAction, { type: "compact" }>,
+  action: Exclude<CleanupAction, { type: "compact" | "reclaim" }>,
   t: Copy,
   isZh: boolean,
 ) {
@@ -371,7 +376,7 @@ export function SessionDataManagerCard({
   const [working, setWorking] = useState(false);
   const [confirmation, setConfirmation] = useState<Exclude<
     CleanupAction,
-    { type: "compact" }
+    { type: "compact" | "reclaim" }
   > | null>(null);
   const [cleanDays, setCleanDays] = useState<number | null>(null);
   const [archiveDays, setArchiveDays] = useState(30);
@@ -403,6 +408,8 @@ export function SessionDataManagerCard({
   const loading = load?.environmentId !== environmentId || load.revision !== revision;
   const disabled = !canWrite || working || loading;
   const settingsDisabled = canSaveSettings !== true || working || loading;
+  const breakdown = overview?.database.breakdown;
+  const directory = overview?.heavyDataDir;
   const visibleThreads = overview
     ? filterSessionThreads(overview.threads, { filter, search, sort })
     : [];
@@ -482,6 +489,41 @@ export function SessionDataManagerCard({
       {overview && (
         <>
           <UsageOverview overview={overview} t={t} />
+          {breakdown && (
+            <dl className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-2 text-xs">
+              {(
+                [
+                  ["turn_items", breakdown.turnItemsBytes],
+                  ["nodes", breakdown.nodesBytes],
+                  ["events", breakdown.eventsBytes],
+                  ["legacy_events", breakdown.legacyEventsBytes],
+                  ["messages", breakdown.messagesBytes],
+                  ["indexes", breakdown.indexesBytes],
+                  ["freelist", breakdown.freelistBytes],
+                ] as const
+              ).map(([table, bytes]) => (
+                <div key={table} className="rounded-lg bg-muted/60 px-3 py-2">
+                  <dt className="text-muted-foreground">{table}</dt>
+                  <dd className="tabular-nums">{formatBytes(bytes)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {directory && (
+            <div className="space-y-1 text-xs break-all">
+              <p>
+                {t("external")} · {directory.configuredPath ?? t("defaultPath")}
+              </p>
+              {directory.activePath && <p>{t("activePath", { path: directory.activePath })}</p>}
+              {directory.warning || (directory.configuredPath && !directory.mounted) ? (
+                <p role="alert" className="text-warning-foreground">
+                  {directory.warning ?? t("unmounted")}
+                </p>
+              ) : directory.configuredPath ? (
+                <p>{t("mounted")}</p>
+              ) : null}
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">
               {t("databaseUsage", {
@@ -498,6 +540,16 @@ export function SessionDataManagerCard({
               <DatabaseIcon aria-hidden="true" />
               {t("compact")}
             </Button>
+            {overview.reclaimScheduled !== undefined && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={disabled || overview.reclaimScheduled}
+                onClick={() => void execute({ type: "reclaim" })}
+              >
+                {t(overview.reclaimScheduled ? "scheduled" : "reclaim")}
+              </Button>
+            )}
           </div>
 
           <div className="space-y-3 border-t border-border/70 pt-4">

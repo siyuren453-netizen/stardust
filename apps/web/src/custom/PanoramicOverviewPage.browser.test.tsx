@@ -827,6 +827,9 @@ describe("PanoramicOverviewPage", () => {
       await screen.getByRole("button", { name: overviewText("Filters") }).click();
       await expect.element(screen.getByText(overviewText("Include archived"))).toBeVisible();
 
+      expect(screen.getByRole("searchbox").all()).toHaveLength(1);
+      expect(screen.getByRole("button", { name: overviewText("Filters") }).all()).toHaveLength(1);
+
       // Archived sessions load only after the user opts in.
       expect(mockState.archivedLoads).not.toContain(true);
       await screen.getByText(overviewText("Include archived")).click();

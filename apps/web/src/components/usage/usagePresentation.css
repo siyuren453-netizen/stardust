@@ -271,10 +271,10 @@ button.quota-account-row:focus-visible {
 }
 
 .quota-account-track {
+  position: relative;
   display: block;
   width: 72px;
   height: 5px;
-  overflow: hidden;
   flex: 0 0 72px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--foreground) 9%, transparent);
@@ -282,6 +282,18 @@ button.quota-account-row:focus-visible {
   @variant dark {
     background: color-mix(in srgb, var(--foreground) 12%, transparent);
   }
+}
+
+.quota-account-pace-tick {
+  position: absolute;
+  top: 50%;
+  width: 1.5px;
+  height: 9px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: var(--foreground);
+  box-shadow: 0 0 0 1px var(--card);
+  pointer-events: none;
 }
 
 .quota-account-track-fluid {

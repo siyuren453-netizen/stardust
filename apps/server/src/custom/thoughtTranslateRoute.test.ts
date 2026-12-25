@@ -702,6 +702,7 @@ describe("thoughtTranslateRoute PersonalSync encrypted API key fallback", () => 
             baseServices,
             Layer.mock(PersonalSyncService)({
               getThoughtTranslatorCredentials: Effect.succeed(credentials),
+              subscribe: () => () => {},
             }),
           );
     return HttpRouter.toWebHandler(
@@ -867,6 +868,7 @@ describe("thoughtTranslateRoute chunking, in-flight dedup, LRU cache, and custom
       input.personalSync !== undefined && input.personalSync !== null
         ? Layer.mock(PersonalSyncService)({
             getThoughtTranslatorCredentials: Effect.succeed(input.personalSync),
+            subscribe: () => () => {},
           })
         : Layer.empty;
     const settingsLayer =

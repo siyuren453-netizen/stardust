@@ -238,6 +238,8 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const left = window.remainingPercent;
   const accounts = window.members.length;
+  const singleMember = accounts === 1 ? window.members[0] : undefined;
+  const timeLeft = singleMember ? paceRemainingPercent(singleMember.window, now) : null;
   const from = poolSources(window);
   const sourceLabels = [...from.hubs, ...(from.signedIn ? [gt("Signed-in accounts")] : [])];
   const next = nextPoolReset(window, now);
@@ -254,6 +256,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
       label={window.label}
       fill={left}
       tone={limitTone(left)}
+      tick={timeLeft}
       value={`${left}%`}
       ariaValue={gt("{left}% left", { left })}
       opensUsage
@@ -269,7 +272,11 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
               : gt("{label}: {left}% left", { label: window.label, left })}
           </span>
           {window.pace ? (
-            <span className="text-muted-foreground">{m(PACE_LABEL[window.pace])}</span>
+            <span className="text-muted-foreground">
+              {timeLeft !== null
+                ? `${m(PACE_LABEL[window.pace])} · ${gt("{timeLeft}% of the window left", { timeLeft })}`
+                : m(PACE_LABEL[window.pace])}
+            </span>
           ) : null}
           {next && reset ? (
             <span className="text-muted-foreground">

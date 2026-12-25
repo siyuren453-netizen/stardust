@@ -80,6 +80,7 @@ import {
 } from "../composerDraftStore";
 import * as Schema from "effect/Schema";
 import { threadHasStarted } from "../lib/chatThreadActions";
+import { registerIdleMemoryShrinkCallback } from "../lib/idleMemoryShrinker";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 import {
@@ -399,6 +400,18 @@ export function resetHeldThreadTimeline(): void {
   rememberedThreadTimelines = new Map();
   rememberedThreadTimelineOrder = [];
 }
+
+function trimRememberedThreadTimelines(maxEntries = 1): void {
+  const limit = Math.max(0, maxEntries);
+  while (rememberedThreadTimelineOrder.length > limit) {
+    const evicted = rememberedThreadTimelineOrder.shift();
+    if (evicted !== undefined) {
+      rememberedThreadTimelines.delete(evicted);
+    }
+  }
+}
+
+registerIdleMemoryShrinkCallback(() => trimRememberedThreadTimelines(1));
 
 export function resolveThreadSwitchTimeline<T extends readonly unknown[]>(input: {
   loading: boolean;

@@ -86,3 +86,69 @@ it("offers one-click update and restart when the Mac app can update itself", asy
   await screen.getByRole("button", { name: "更新并重启" }).click();
   await vi.waitFor(() => expect(calls).toEqual(["download", "install 1.2.2"]));
 });
+
+it("offers auto-restart after tasks and force restart buttons when active tasks block installation", async () => {
+  using _locale = testUiLocale("zh-CN");
+  const warning =
+    "Restart paused. Still running: 1 active task. Wait for the work to finish or force restart to install the update.";
+  let state: DesktopUpdateState = {
+    ...offered,
+    status: "downloaded",
+    availableVersion: "4.2.0",
+    downloadedVersion: "4.2.0",
+    downloadPercent: 100,
+  };
+  const listeners = new Set<(next: DesktopUpdateState) => void>();
+  const calls: string[] = [];
+  const bridge = {
+    getUpdateState: vi.fn(async () => state),
+    onUpdateState: vi.fn((listener: (next: DesktopUpdateState) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    }),
+    checkForUpdate: vi.fn(async () => ({ checked: true, state })),
+    downloadUpdate: vi.fn(async () => ({ accepted: true, completed: true, state })),
+    installUpdate: vi.fn(async (version?: string, options?: { readonly force?: boolean }) => {
+      calls.push(options?.force ? `install ${version} force` : `install ${version}`);
+      if (options?.force) {
+        return { accepted: true, completed: false, state };
+      }
+      state = {
+        ...state,
+        status: "error",
+        errorContext: "install",
+        message: warning,
+      };
+      for (const listener of listeners) listener(state);
+      return { accepted: false, completed: false, state, warning };
+    }),
+    setUpdateAutoInstall: vi.fn(async () => state),
+    openExternal: vi.fn(async () => true),
+  };
+  using _bridge = installDesktopBridge(bridge);
+  useCommunityUpdates.setState({
+    mode: "standard",
+    automatic: false,
+    autoInstall: false,
+    status: "idle",
+    release: null,
+    error: null,
+    blockedInstall: null,
+    waitingForIdleInstallVersion: null,
+    lastAttempt: 0,
+  });
+
+  await using screen = await render(<CommunityUpdateSettings />);
+  await screen.getByRole("button", { name: "更新并重启" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "等当前任务完成后自动重启安装" }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "强制立即重启安装" })).toBeVisible();
+
+  await screen.getByRole("button", { name: "等当前任务完成后自动重启安装" }).click();
+  await expect.element(screen.getByRole("button", { name: "取消自动重启" })).toBeVisible();
+  expect(useCommunityUpdates.getState().waitingForIdleInstallVersion).toBe("4.2.0");
+
+  await screen.getByRole("button", { name: "强制立即重启安装" }).click();
+  await vi.waitFor(() => expect(calls).toEqual(["install 4.2.0", "install 4.2.0 force"]));
+});

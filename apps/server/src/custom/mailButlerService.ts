@@ -1,8 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off - This adapter invokes the local executable directly.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeCrypto from "node:crypto";
+import * as NodeOS from "node:os";
 import * as NodeUtil from "node:util";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -78,16 +80,60 @@ export type MailButlerService = {
   readonly detail: (input: MailButlerDetailInput) => Effect.Effect<unknown, MailButlerCommandError>;
   readonly sync: (input: MailButlerSyncInput) => Effect.Effect<unknown, MailButlerCommandError>;
   readonly action: (input: MailButlerActionInput) => Effect.Effect<unknown, MailButlerCommandError>;
+  readonly attachment: (input: {
+    readonly accountId: string;
+    readonly uid: string | number;
+    readonly folder: string;
+    readonly index: number;
+  }) => Effect.Effect<
+    {
+      readonly path: string;
+      readonly filename: string;
+      readonly contentType: string;
+      readonly size: number;
+    },
+    MailButlerCommandError
+  >;
 };
+export type MailButlerChangeEvent = {
+  readonly operation: "sync" | "action";
+  readonly accountId?: string | undefined;
+  readonly action?: string | undefined;
+  readonly updatedAt: number;
+};
+
+const mailButlerListeners = new Set<(event: MailButlerChangeEvent) => void>();
+
+export function subscribeMailButlerChanges(
+  listener: (event: MailButlerChangeEvent) => void,
+): () => void {
+  mailButlerListeners.add(listener);
+  return () => {
+    mailButlerListeners.delete(listener);
+  };
+}
+
+export function publishMailButlerChange(event: MailButlerChangeEvent): void {
+  for (const listener of mailButlerListeners) {
+    try {
+      listener(event);
+    } catch {
+      // Isolate listener failures so other SSE subscribers still receive mail updates.
+    }
+  }
+}
+
 type MailButlerServiceOptions = {
   readonly executable?: string;
   readonly runner?: typeof execFile;
+  readonly onChange?: (event: MailButlerChangeEvent) => void;
 };
 const decodeJsonUnknown = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
-const makeService = (options: MailButlerServiceOptions = {}): MailButlerService => {
+export const makeService = (options: MailButlerServiceOptions = {}): MailButlerService => {
   const executable = options.executable ?? process.env.MAIL_BUTLER_BIN ?? DEFAULT_EXECUTABLE;
   const runner = options.runner ?? execFile;
+  const onChange = options.onChange ?? publishMailButlerChange;
   const syncLock = Semaphore.makeUnsafe(1);
   const queryLimit = Semaphore.makeUnsafe(4);
   const run = (args: ReadonlyArray<string>, timeout: number) =>
@@ -145,6 +191,40 @@ const makeService = (options: MailButlerServiceOptions = {}): MailButlerService 
       ],
       60_000,
     );
+  const attachment = Effect.fn("MailButlerService.attachment")(function* (input: {
+    readonly accountId: string;
+    readonly uid: string | number;
+    readonly folder: string;
+    readonly index: number;
+  }) {
+    const path = NodePath.join(
+      NodeOS.tmpdir(),
+      `mail-butler-attachment-${NodeCrypto.randomUUID()}`,
+    );
+    const metadata = yield* query(
+      [
+        "web-attachment",
+        `--account-id=${input.accountId}`,
+        `--uid=${String(input.uid)}`,
+        `--folder=${input.folder}`,
+        `--index=${String(input.index)}`,
+        `--out=${path}`,
+      ],
+      60_000,
+    );
+    if (typeof metadata !== "object" || metadata === null) {
+      return yield* new MailButlerCommandError({ cause: new Error("附件响应无效") });
+    }
+    const row = metadata as Record<string, unknown>;
+    if (
+      typeof row.filename !== "string" ||
+      typeof row.contentType !== "string" ||
+      typeof row.size !== "number"
+    ) {
+      return yield* new MailButlerCommandError({ cause: new Error("附件响应无效") });
+    }
+    return { path, filename: row.filename, contentType: row.contentType, size: row.size };
+  });
   const sync = (input: MailButlerSyncInput) =>
     syncLock.withPermits(1)(
       run(
@@ -154,6 +234,18 @@ const makeService = (options: MailButlerServiceOptions = {}): MailButlerService 
           ...(input.full ? ["--full"] : []),
         ],
         60_000,
+      ).pipe(
+        Effect.tap(() =>
+          Clock.currentTimeMillis.pipe(
+            Effect.map((updatedAt) =>
+              onChange({
+                operation: "sync",
+                ...(input.accountId ? { accountId: input.accountId } : {}),
+                updatedAt,
+              }),
+            ),
+          ),
+        ),
       ),
     );
   const action = (input: MailButlerActionInput) =>
@@ -167,7 +259,20 @@ const makeService = (options: MailButlerServiceOptions = {}): MailButlerService 
         ...(input.targetFolder ? [`--target-folder=${input.targetFolder}`] : []),
       ],
       60_000,
+    ).pipe(
+      Effect.tap(() =>
+        Clock.currentTimeMillis.pipe(
+          Effect.map((updatedAt) =>
+            onChange({
+              operation: "action",
+              accountId: input.accountId,
+              action: input.action,
+              updatedAt,
+            }),
+          ),
+        ),
+      ),
     );
-  return { status, messages, detail, sync, action };
+  return { status, messages, detail, sync, action, attachment };
 };
 export const service = makeService();
