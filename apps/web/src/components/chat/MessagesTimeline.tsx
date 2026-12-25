@@ -2371,17 +2371,21 @@ function TurnHeader({
   const displayModelName = rawModelName ? stripLeadingQualifier(rawModelName, name) : null;
   return (
     <div
-      className="mb-2.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground"
+      className="mb-3 flex min-w-0 items-center gap-2.5 text-xs text-muted-foreground"
       data-chat-turn-heading=""
     >
       {provider ? (
-        <AgentStatusMark driverKind={provider.driver} displayName={name} status="idle" />
+        <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg border border-border/75 bg-card shadow-xs">
+          <AgentStatusMark driverKind={provider.driver} displayName={name} status="idle" />
+        </span>
       ) : null}
-      <span className="shrink-0 text-sm font-medium">{name}</span>
-      <span className="min-w-0 truncate">
-        {displayModelName}
-        {effort ? ` · ${uiText(effort)}` : ""}
-      </span>
+      <span className="shrink-0 text-sm font-semibold tracking-tight text-foreground">{name}</span>
+      {displayModelName ? (
+        <span className="min-w-0 truncate text-xs text-muted-foreground">
+          {displayModelName}
+          {effort ? ` · ${uiText(effort)}` : ""}
+        </span>
+      ) : null}
       {createdAt ? (
         <TimelineRowTimestamp
           createdAt={createdAt}

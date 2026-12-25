@@ -35,14 +35,24 @@ export function assistantAvatarPreset(
   return profile?.avatarPreset ?? (profile?.kind === "butler" ? "butler" : profile?.preset);
 }
 
+const PRESET_TONES: Record<AssistantPreset, string> = {
+  butler: "bg-primary/10 text-primary border-primary/20",
+  development: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
+  slides: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
+  writing: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20",
+  intelligence: "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20",
+  research: "bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20",
+  design: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
+};
+
 const SIZE_CLASSES = {
-  sm: "size-6",
-  md: "size-9",
-  lg: "size-[52px]",
+  sm: "size-6 rounded-lg",
+  md: "size-9 rounded-xl",
+  lg: "size-13 rounded-2xl",
 } as const;
 
 // Lucide strokes scale with the icon, so larger sizes take a lighter stroke to match the small one.
-const STROKE_WIDTH = { sm: 1.75, md: 1.5, lg: 1.25 } as const;
+const STROKE_WIDTH = { sm: 1.85, md: 1.65, lg: 1.45 } as const;
 
 /**
  * An assistant's picture: the line icon of its preset in the surrounding text colour, or the photo
@@ -78,12 +88,18 @@ export function AssistantAvatar({
     idle: null,
   }[mood];
 
+  const tileTone = preset
+    ? PRESET_TONES[preset]
+    : "bg-muted/80 text-foreground/80 border-border/75";
+
   return (
     <span
       data-assistant-avatar={photo ? "photo" : (preset ?? "chat")}
       className={cn(
-        "relative inline-grid shrink-0 place-items-center select-none",
+        "relative inline-grid shrink-0 place-items-center select-none border shadow-xs",
+        photo ? "rounded-full border-border/75 bg-card" : tileTone,
         SIZE_CLASSES[size],
+        photo && "rounded-full",
         className,
       )}
     >
@@ -96,7 +112,7 @@ export function AssistantAvatar({
           className="size-full rounded-full object-cover"
         />
       ) : (
-        <Icon aria-hidden strokeWidth={STROKE_WIDTH[size]} className="size-2/3" />
+        <Icon aria-hidden strokeWidth={STROKE_WIDTH[size]} className="size-1/2" />
       )}
       {statusRing ? <AgentStatusRing status={statusRing} /> : null}
       {statusTone && !hideStatusDot && !statusRing ? (

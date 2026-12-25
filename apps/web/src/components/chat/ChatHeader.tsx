@@ -315,7 +315,7 @@ export const ChatHeader = memo(function ChatHeader({
       onContextMenu={handleHeaderContextMenu}
     >
       <PageTopBar
-        className="@container/quota-header h-11 gap-1.5 border-border/70 bg-transparent [[data-glimmer-shell]_&]:pl-4!"
+        className="@container/quota-header h-10 gap-1.5 border-border/55 bg-background/85 [[data-glimmer-shell]_&]:pl-4!"
         titleClassName="font-medium"
         actionsClassName="gap-0.5"
         tagsClassName="shrink-0 gap-1 @min-[40rem]/quota-header:max-w-[44cqi] @min-[40rem]/quota-header:gap-1.5"
@@ -595,6 +595,12 @@ export const ChatHeader = memo(function ChatHeader({
                 )}
               </div>
             )}
+            {actions ? (
+              <span
+                aria-hidden
+                className="mx-0.5 hidden h-3.5 w-px bg-border/65 @min-[32rem]/quota-header:inline-block"
+              />
+            ) : null}
             {actions}
             {isServerThread && (
               <div className="hidden shrink-0 items-center @min-[32rem]/quota-header:flex">

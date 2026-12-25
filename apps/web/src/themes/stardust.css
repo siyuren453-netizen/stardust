@@ -909,12 +909,13 @@ html:root body {
     opacity: 0.8;
   }
 
-  /* Flat low-contrast user bubbles (asymmetric 16px 16px 4px 16px, zero shadow/gradient) & clean assistant prose. */
+  /* Flat low-contrast user bubbles (asymmetric 16px 16px 5px 16px, crisp hairline border) & clean assistant prose. */
   [data-message-role="user"] .bg-message,
   [data-message-role="user"] [data-user-message-bubble].bg-message {
     background: var(--message-surface);
     color: var(--message-foreground);
-    border-radius: 16px 16px 4px 16px;
+    border: 1px solid var(--border);
+    border-radius: 16px 16px 5px 16px;
     box-shadow: none;
   }
 

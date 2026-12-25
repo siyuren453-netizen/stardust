@@ -41,7 +41,14 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { memo, useCallback, useMemo, useState, type ComponentProps } from "react";
-import { Platform, Pressable, Text as RNText, useWindowDimensions, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text as RNText,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -50,7 +57,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
-import { providerInstanceNameLabel } from "../../components/ProviderIcon";
+import { ProviderIcon, providerInstanceNameLabel } from "../../components/ProviderIcon";
 import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -97,60 +104,8 @@ import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 
-const PROJECT_BADGE_LIGHT_COLORS = [
-  "#E6F2FF",
-  "#DCFCE7",
-  "#EDE9FE",
-  "#E0F2FE",
-  "#FFF1E6",
-  "#FCE7F3",
-] as const;
-const PROJECT_BADGE_LIGHT_TEXT = [
-  "#0066D6",
-  "#15803D",
-  "#6D28D9",
-  "#0369A1",
-  "#C2410C",
-  "#BE185D",
-] as const;
-const PROJECT_BADGE_DARK_COLORS = [
-  "rgba(59, 130, 246, 0.20)",
-  "rgba(52, 211, 153, 0.18)",
-  "rgba(167, 139, 250, 0.20)",
-  "rgba(56, 189, 248, 0.18)",
-  "rgba(251, 146, 60, 0.18)",
-  "rgba(244, 114, 182, 0.18)",
-] as const;
-const PROJECT_BADGE_DARK_TEXT = [
-  "#93C5FD",
-  "#6EE7B7",
-  "#C4B5FD",
-  "#7DD3FC",
-  "#FDBA74",
-  "#F9A8D4",
-] as const;
-
-function projectBadgeLabel(title: string): string {
-  const words = title.trim().split(/\s+/).filter(Boolean);
-  if (words.length > 1)
-    return words
-      .slice(0, 2)
-      .map((word) => word[0])
-      .join("")
-      .toUpperCase();
-  return Array.from(title.trim()).slice(0, 2).join("").toUpperCase() || "·";
-}
-
 function isScratchOrNoProject(project: EnvironmentProject | null): boolean {
   return project === null || project.isScratch === true || project.title === "No project";
-}
-
-function projectAnchorIndex(label: string, paletteLength: number): number {
-  let hash = 0;
-  for (let index = 0; index < label.length; index += 1) {
-    hash = (hash * 31 + label.charCodeAt(index)) | 0;
-  }
-  return Math.abs(hash) % paletteLength;
 }
 
 interface StatusLabel {
@@ -1455,31 +1410,81 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   ) : (
     metaLabel
   );
-  const projectBadgeIdx = projectAnchorIndex(projectLabel, PROJECT_BADGE_LIGHT_COLORS.length);
-  const projectBadgeBg =
-    themeAppearance === "dark"
-      ? PROJECT_BADGE_DARK_COLORS[projectBadgeIdx]
-      : PROJECT_BADGE_LIGHT_COLORS[projectBadgeIdx];
-  const projectBadgeFg =
-    themeAppearance === "dark"
-      ? PROJECT_BADGE_DARK_TEXT[projectBadgeIdx]
-      : PROJECT_BADGE_LIGHT_TEXT[projectBadgeIdx];
+  const avatarSurfaceBg = selected
+    ? themeAppearance === "dark"
+      ? "rgba(255, 255, 255, 0.12)"
+      : "rgba(15, 23, 42, 0.08)"
+    : themeAppearance === "dark"
+      ? glimmerTokens.raise
+      : glimmerTokens.surfaceSubtle;
+  const avatarBorderColor = selected
+    ? themeAppearance === "dark"
+      ? "rgba(255, 255, 255, 0.18)"
+      : "rgba(15, 23, 42, 0.14)"
+    : glimmerTokens.silkCardBorder;
+  const avatarStatusDotColor =
+    !completed && !snoozedRow
+      ? status === "failed" || status === "limited"
+        ? glimmerTokens.bad
+        : status === "approval" ||
+            status === "input" ||
+            status === "request" ||
+            status === "waiting"
+          ? glimmerTokens.warn
+          : null
+      : null;
   const cardContent = (
     <View className={cn("min-w-0", !sidebarPane && "flex-row items-center gap-3")}>
       {!sidebarPane ? (
         <View
-          className="size-9 shrink-0 items-center justify-center rounded-full"
-          style={{ backgroundColor: projectBadgeBg }}
+          className="relative size-9 shrink-0 items-center justify-center"
+          style={{
+            borderRadius: 11,
+            borderCurve: "continuous",
+            backgroundColor: avatarSurfaceBg,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: avatarBorderColor,
+          }}
         >
-          <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.72}
-            className="font-t3-semibold text-xs"
-            style={{ color: projectBadgeFg }}
-          >
-            {projectBadgeLabel(projectLabel)}
-          </Text>
+          {props.providerInstance ? (
+            <ProviderIcon
+              provider={props.providerInstance.driverKind}
+              displayName={props.providerInstance.displayName}
+              size={18}
+            />
+          ) : (
+            <SymbolView
+              name="terminal"
+              size={16}
+              tintColor={selected ? glimmerTokens.t1 : glimmerTokens.t2}
+            />
+          )}
+          {isWorking && !completed && !snoozedRow ? (
+            <View
+              className="absolute -right-1 -bottom-1 size-4 items-center justify-center rounded-full"
+              style={{
+                backgroundColor: glimmerTokens.silkCardBg,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: avatarBorderColor,
+              }}
+            >
+              <RunningStatusRing
+                appearance={themeAppearance}
+                size={10}
+                strokeWidth={1.6}
+                color={glimmerTokens.accentText}
+              />
+            </View>
+          ) : avatarStatusDotColor ? (
+            <View
+              className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full"
+              style={{
+                backgroundColor: avatarStatusDotColor,
+                borderWidth: 1.5,
+                borderColor: glimmerTokens.silkCardBg,
+              }}
+            />
+          ) : null}
         </View>
       ) : null}
       <View className="min-w-0 flex-1">

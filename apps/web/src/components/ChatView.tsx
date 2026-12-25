@@ -1049,7 +1049,7 @@ export default function ChatView(props: ChatViewProps) {
     <div
       ref={setWorkspaceLayoutElement}
       data-chat-workspace-root="true"
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-card [--chat-fill:var(--app-theme-toolbar-control,color-mix(in_srgb,var(--foreground)_5%,transparent))] [--chat-fill-strong:var(--app-theme-toolbar-control-hover,color-mix(in_srgb,var(--foreground)_9%,transparent))]"
+      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background [--chat-fill:var(--app-theme-toolbar-control,color-mix(in_srgb,var(--foreground)_5%,transparent))] [--chat-fill-strong:var(--app-theme-toolbar-control-hover,color-mix(in_srgb,var(--foreground)_9%,transparent))]"
     >
       <ChatViewRootTitlebarControls
         environmentId={environmentId}

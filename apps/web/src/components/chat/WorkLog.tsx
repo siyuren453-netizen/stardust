@@ -40,7 +40,7 @@ export function WorkLogBlock({
 export function WorkLogList({ children }: { children: ReactNode }) {
   return (
     <GroupedRows value>
-      <div className="flex w-full min-w-0 flex-col overflow-clip rounded-lg border border-border/70 bg-card/60 [&>div+div]:border-t [&>div+div]:border-border/60">
+      <div className="flex w-full min-w-0 flex-col overflow-clip rounded-xl border border-border/65 bg-card/80 shadow-xs [&>div+div]:border-t [&>div+div]:border-border/50">
         {children}
       </div>
     </GroupedRows>

@@ -98,7 +98,7 @@ export function ComposerApprovalDock({
       data-composer-approval-dock=""
       tabIndex={0}
       aria-label={m(presentation.label)}
-      className="grid max-h-[45dvh] gap-2 overflow-auto border-b border-dashed border-input px-3 pt-3 pb-2.5 focus-visible:outline-2 focus-visible:outline-ring"
+      className="grid max-h-[45dvh] gap-2 overflow-auto border-b border-border/65 bg-muted/25 px-3.5 pt-3 pb-2.5 focus-visible:outline-2 focus-visible:outline-ring"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-1">
         <strong className="text-sm font-semibold">
@@ -162,7 +162,7 @@ export function ComposerApprovalDock({
                     checked ? "bg-(--chat-fill-strong)" : "hover:bg-(--chat-fill)",
                   )}
                 >
-                  <kbd className="grid size-5 shrink-0 place-items-center rounded-md bg-(--chat-fill-strong) text-xs text-muted-foreground">
+                  <kbd className="grid size-5 shrink-0 place-items-center rounded-md border border-border/75 bg-card font-mono text-xs font-medium text-muted-foreground">
                     {index + 1}
                   </kbd>
                   <span className="min-w-0 flex-1">

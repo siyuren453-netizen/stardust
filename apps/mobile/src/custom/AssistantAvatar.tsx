@@ -4,9 +4,9 @@ import { parseBotMascot } from "@t3tools/shared/custom/orca-bot-mascots";
 import type { BotHomeSummary } from "@t3tools/shared/custom/orca-bot-types";
 import { Image } from "expo-image";
 import { memo, useMemo, useState } from "react";
-import { useColorScheme, View } from "react-native";
-import Svg, { G, Path, Rect } from "react-native-svg";
+import { StyleSheet, useColorScheme, View } from "react-native";
 
+import { SymbolView, type AppSymbolName } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { getGlimmerDepthTokens, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
@@ -174,6 +174,16 @@ function UploadedBotAvatar(props: AssistantAvatarSvgProps) {
   );
 }
 
+const ASSISTANT_PRESET_SYMBOLS: Record<AssistantPreset, AppSymbolName> = {
+  butler: "sun.max",
+  development: "terminal",
+  slides: "chart.bar.xaxis",
+  writing: "pencil",
+  intelligence: "brain",
+  research: "magnifyingglass",
+  design: "paintbrush",
+};
+
 const AssistantAvatarFallback = memo(function AssistantAvatarFallback({
   preset,
   seed,
@@ -197,15 +207,13 @@ const AssistantAvatarFallback = memo(function AssistantAvatarFallback({
     tokens,
   });
 
-  const cy = 20 + visual.shape.eyeShiftY;
-  const leftX = 20 - visual.shape.eyeGap;
-  const rightX = 20 + visual.shape.eyeGap;
-  const eyeW = 4.4;
-  const eyeH = visual.shape.eyeHeight;
-  const leftH = mood === "waiting" ? eyeH * 1.08 : mood === "working" ? eyeH * 0.86 : eyeH;
-  const rightH = mood === "waiting" ? eyeH * 0.78 : mood === "working" ? eyeH * 0.86 : eyeH;
-  const rightOffsetY = mood === "waiting" ? -0.8 : 0;
   const cleanedEmoji = customEmoji?.trim() ?? "";
+  const isDark = resolvedAppearance === "dark";
+  const cornerRadius = Math.max(6, Math.round(size * 0.28));
+  const symbolName: AppSymbolName = preset ? ASSISTANT_PRESET_SYMBOLS[preset] : "bubble.left";
+  const symbolSize = Math.max(12, Math.round(size * 0.48));
+  const tileBg = hexToRgba(visual.fillColor, isDark ? 0.16 : 0.1);
+  const tileBorder = hexToRgba(visual.fillColor, isDark ? 0.3 : 0.2);
 
   const dotColor = hideStatusDot
     ? null
@@ -218,87 +226,31 @@ const AssistantAvatarFallback = memo(function AssistantAvatarFallback({
           : null;
 
   return (
-    <View style={{ width: size, height: size }} className="relative items-center justify-center">
-      <Svg width={size} height={size} viewBox="0 0 40 40" accessibilityElementsHidden>
-        <G rotation={visual.shape.tiltDeg} origin="20, 20">
-          <Path d={visual.shape.path} fill={visual.fillColor} />
-          {cleanedEmoji.length > 0 ? null : mood === "happy" ? (
-            <G
-              fill="none"
-              stroke={visual.eyeColor}
-              strokeWidth={2.6}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <Path
-                d={`M ${leftX - 2.6} ${cy + 1.2} Q ${leftX} ${cy - 3.6} ${leftX + 2.6} ${cy + 1.2}`}
-              />
-              <Path
-                d={`M ${rightX - 2.6} ${cy + 1.2} Q ${rightX} ${cy - 3.6} ${rightX + 2.6} ${cy + 1.2}`}
-              />
-            </G>
-          ) : mood === "error" ? (
-            <G
-              fill="none"
-              stroke={visual.eyeColor}
-              strokeWidth={2.4}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <Path
-                d={`M ${leftX - 2.2} ${cy - 2.4} L ${leftX + 1.8} ${cy} L ${leftX - 2.2} ${cy + 2.4}`}
-              />
-              <Path
-                d={`M ${rightX + 2.2} ${cy - 2.4} L ${rightX - 1.8} ${cy} L ${rightX + 2.2} ${cy + 2.4}`}
-              />
-            </G>
-          ) : (
-            <G>
-              <Rect
-                x={leftX - eyeW / 2}
-                y={cy - leftH / 2}
-                width={eyeW}
-                height={leftH}
-                rx={eyeW / 2}
-                fill={visual.eyeColor}
-              />
-              <Rect
-                x={rightX - eyeW / 2}
-                y={cy - rightH / 2 + rightOffsetY}
-                width={eyeW}
-                height={rightH}
-                rx={eyeW / 2}
-                fill={visual.eyeColor}
-              />
-            </G>
-          )}
-        </G>
-      </Svg>
-
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: cornerRadius,
+        borderCurve: "continuous",
+        backgroundColor: tileBg,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: tileBorder,
+      }}
+      className="relative items-center justify-center"
+    >
       {cleanedEmoji.length > 0 ? (
-        <View
-          pointerEvents="none"
+        <AppText
           style={{
-            position: "absolute",
-            top: 0,
-            right: 0,
-            bottom: 0,
-            left: 0,
-            alignItems: "center",
-            justifyContent: "center",
+            fontSize: Math.round(size * 0.48),
+            lineHeight: Math.round(size * 0.58),
+            includeFontPadding: false,
           }}
         >
-          <AppText
-            style={{
-              fontSize: Math.round(size * 0.46),
-              lineHeight: Math.round(size * 0.56),
-              includeFontPadding: false,
-            }}
-          >
-            {cleanedEmoji}
-          </AppText>
-        </View>
-      ) : null}
+          {cleanedEmoji}
+        </AppText>
+      ) : (
+        <SymbolView name={symbolName} size={symbolSize} tintColor={visual.fillColor} />
+      )}
 
       {dotColor ? (
         <View

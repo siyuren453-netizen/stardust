@@ -806,7 +806,6 @@ export function AssistantConversation({
                 botAvatar={bot?.avatar}
                 avatarUrl={avatarUrl}
                 size="sm"
-                className="size-4.5"
               />
             ),
             responseFooter:
@@ -820,7 +819,7 @@ export function AssistantConversation({
   return (
     <div
       data-assistant-workspace=""
-      className="@container/assistant flex min-h-0 min-w-0 flex-1 flex-col bg-card [&_.chat-composer-lane]:px-3 [&_.messages-timeline-scroll]:px-3 @min-[32rem]/assistant:[&_.chat-composer-lane]:px-5.5 @min-[32rem]/assistant:[&_.messages-timeline-scroll]:px-5.5 [&_[data-slot=composer-host]]:bg-background [&_[data-user-message-bubble]]:bg-muted"
+      className="@container/assistant flex min-h-0 min-w-0 flex-1 flex-col bg-background [&_.chat-composer-lane]:px-3 [&_.messages-timeline-scroll]:px-3 @min-[32rem]/assistant:[&_.chat-composer-lane]:px-5.5 @min-[32rem]/assistant:[&_.messages-timeline-scroll]:px-5.5"
     >
       {profile.kind === "butler" && situationThreads ? (
         <ButlerWorkspace

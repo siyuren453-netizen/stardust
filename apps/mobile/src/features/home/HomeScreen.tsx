@@ -1220,7 +1220,7 @@ export function HomeScreen(props: HomeScreenProps) {
         {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
         <HomeScrollView
           style={scrollInsets}
-          contentContainerStyle={{ flexGrow: 1, paddingBottom: 12 }}
+          contentContainerStyle={{ flexGrow: 1, paddingBottom: 28 }}
         >
           {v2ListHeader}
           <View className="grow items-center justify-center px-4">{v2ListEmpty}</View>
@@ -1301,7 +1301,7 @@ export function HomeScreen(props: HomeScreenProps) {
                     (contentSideInsets?.left ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter,
                   paddingRight:
                     (contentSideInsets?.right ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter,
-                  paddingBottom: 12,
+                  paddingBottom: showNewTaskBar ? 20 : 28,
                 }}
               />
             </GestureDetector>
@@ -1309,6 +1309,7 @@ export function HomeScreen(props: HomeScreenProps) {
           {showNewTaskBar ? (
             <View
               style={{
+                paddingTop: 8,
                 marginLeft: (contentSideInsets?.left ?? 0) + androidListGutter,
                 marginRight: (contentSideInsets?.right ?? 0) + androidListGutter,
                 marginBottom: scrollInsets.marginBottom,

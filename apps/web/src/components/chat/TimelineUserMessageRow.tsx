@@ -960,19 +960,19 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       ) : null}
       <div
         className={cn(
-          "relative min-w-0 max-w-[80%] rounded-xl text-foreground",
+          "relative min-w-0 max-w-[80%] rounded-2xl rounded-br-sm text-foreground",
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
             : !mediaOnly &&
                 !fileCardsOnly &&
                 !audioOnly &&
-                "bg-(--chat-fill,var(--message-surface))",
+                "border border-border/75 bg-message text-message-foreground",
           !folded &&
             !mediaOnly &&
             !fileCardsOnly &&
             !audioOnly &&
-            "px-3 py-2 text-sm leading-relaxed",
+            "px-4 py-2.5 text-sm leading-relaxed",
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""

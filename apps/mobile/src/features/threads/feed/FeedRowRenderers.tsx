@@ -14,7 +14,7 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
-import { type ColorValue, Pressable, View } from "react-native";
+import { type ColorValue, Pressable, StyleSheet, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 
 import { ProviderIcon } from "../../../components/ProviderIcon";
@@ -23,6 +23,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { NeutralStatusMark } from "../../../components/ui/NeutralStatusMark";
 import { RunningStatusRing } from "../../../components/ui/RunningStatusRing";
 import { cn } from "../../../lib/cn";
+import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
 import { useGlimmerDepthTokens } from "../../../lib/useGlimmerDepthTokens";
 import type { deriveThreadWorkLogSizing } from "../../../lib/layout";
 import {
@@ -109,7 +110,7 @@ function RunFoldIcon(props: {
   readonly isLive: boolean;
   readonly themeAppearance: "light" | "dark";
 }) {
-  const tokens = useGlimmerDepthTokens(props.themeAppearance);
+  const tokens = getGlimmerDepthTokens(props.themeAppearance);
   return (
     <View className="h-[18px] w-[18px] shrink-0 items-center justify-center">
       {props.isLive ? (
@@ -331,6 +332,7 @@ function renderAssistantMessageEntry(
       ? (props.completedSubagentsByRunId.get(message.runId) ?? null)
       : null;
 
+  const tokens = getGlimmerDepthTokens(props.themeAppearance);
   return (
     <Animated.View
       className={cn(
@@ -355,9 +357,23 @@ function renderAssistantMessageEntry(
         </View>
       ) : null}
       {identity ? (
-        <View className="mb-3 flex-row items-center gap-2">
-          <ProviderIcon provider={identity.provider} iconUrl={identity.iconUrl} size={22} />
-          <Text numberOfLines={1} className="min-w-0 shrink font-t3-medium text-base">
+        <View className="mb-3 flex-row items-center gap-2.5">
+          <View
+            className="size-6 shrink-0 items-center justify-center"
+            style={{
+              borderRadius: 7,
+              borderCurve: "continuous",
+              backgroundColor: props.themeAppearance === "dark" ? tokens.raise : tokens.surfaceCard,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: tokens.silkCardBorder,
+            }}
+          >
+            <ProviderIcon provider={identity.provider} iconUrl={identity.iconUrl} size={14} />
+          </View>
+          <Text
+            numberOfLines={1}
+            className="min-w-0 shrink font-t3-semibold text-sm text-foreground"
+          >
             {identity.label}
           </Text>
           {identity.account ? (

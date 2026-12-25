@@ -61,7 +61,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
       <button
         type="button"
         data-v2-item-type="approval_request"
-        className="flex min-h-[30px] items-center gap-2 rounded-sm text-start text-stardust-body text-warning-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        className="inline-flex min-h-7 items-center gap-1.5 rounded-lg border border-warning/25 bg-warning/10 px-2.5 py-1 text-start text-xs font-medium text-warning-foreground transition-colors hover:bg-warning/15 focus-visible:outline-2 focus-visible:outline-ring"
         onClick={(event) => {
           event.currentTarget
             .closest("[data-chat-column]")
@@ -69,7 +69,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
             ?.focus();
         }}
       >
-        <HandIcon aria-hidden className="size-4 text-warning" />
+        <HandIcon aria-hidden className="size-3.5 text-warning" />
         {approval.requestKind === "command" ? gt("Waiting for you to approve a command") : m(label)}
         <ChevronDownIcon aria-hidden className="size-3 text-warning" />
       </button>
