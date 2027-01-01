@@ -40,7 +40,7 @@ export function WorkLogBlock({
 export function WorkLogList({ children }: { children: ReactNode }) {
   return (
     <GroupedRows value>
-      <div className="flex w-full min-w-0 flex-col overflow-clip rounded-xl border border-border/65 bg-card/80 shadow-xs [&>div+div]:border-t [&>div+div]:border-border/50">
+      <div className="my-0.5 flex w-full min-w-0 flex-col border-s border-border/55 ps-2 [&>div+div]:mt-0.5">
         {children}
       </div>
     </GroupedRows>
@@ -107,9 +107,9 @@ function WorkLogLine({ icon, label, trailing, wrapLabel }: RowContent) {
 function useRowClassName(interactive: boolean, focusable = interactive) {
   const grouped = use(GroupedRows);
   return cn(
-    "group/timeline-row relative w-full min-w-0 rounded-md px-3 text-left transition-colors",
-    grouped ? "py-0" : "bg-card/40",
-    interactive && "hover:bg-(--glimmer-hover)",
+    "group/timeline-row relative w-full min-w-0 rounded-md px-1.5 text-left transition-colors",
+    grouped ? "py-0" : "bg-transparent",
+    interactive && "hover:bg-foreground/5",
     focusable && focusRingClassName,
   );
 }

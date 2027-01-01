@@ -707,6 +707,26 @@ describe("Glimmer focal command card and precision bento instruments", () => {
     expect(newTaskBtn).not.toBeNull();
     act(() => newTaskBtn!.click());
     expect(onStartNewTask).toHaveBeenCalledOnce();
+
+    // Returning users with existing conversations skip the idle standby hero so threads sit immediately at top.
+    act(() =>
+      screen.root.render(
+        <HomeGlimmerHeroSection
+          nowMs={Date.parse("2026-06-01T00:04:00.000Z")}
+          appearance="dark"
+          hostLabel="Mac Studio"
+          hasConversations
+          getModel={() => "GPT 6.3"}
+          attentionThreads={[]}
+          runningThreads={[]}
+          getProject={() => "Stardust"}
+          getMachineLabel={() => "Mac Studio"}
+          onSelectThread={vi.fn()}
+          onStartNewTask={onStartNewTask}
+        />,
+      ),
+    );
+    expect(screen.container.textContent).not.toContain("Ready for your next task");
   });
 
   it("renders equal-height precision bento cards with linear quota tracks and zero SVG ring", () => {

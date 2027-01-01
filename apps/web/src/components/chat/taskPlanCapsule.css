@@ -754,7 +754,7 @@ html[data-theme-id="porcelain"] .plan-shadow {
   }
 }
 
-/* History row: the finished plan, one line, openable. */
+/* History row: the finished plan, one quiet borderless line, openable. */
 .plan-summary {
   --plan-ease-open: cubic-bezier(0.32, 0.72, 0, 1);
   --plan-ease-close: cubic-bezier(0.4, 0, 0.2, 1);
@@ -764,18 +764,26 @@ html[data-theme-id="porcelain"] .plan-shadow {
   --plan-detail-close: 220ms;
   --plan-fade-in: 200ms;
   --plan-fade-out: 140ms;
-  border-radius: 20px;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+  transition:
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+.plan-summary[data-open="true"] {
   background: var(--card);
   box-shadow: 0 0 0 1px var(--border);
-  overflow: hidden;
 }
 .plan-summary-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   height: 40px;
-  padding: 0 14px 0 12px;
+  padding: 0 8px 0 4px;
+  border-radius: 8px;
   text-align: left;
   cursor: pointer;
 }
@@ -790,15 +798,15 @@ html[data-theme-id="porcelain"] .plan-shadow {
   display: grid;
   place-items: center;
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
-  background: var(--success);
-  color: #fff;
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--success);
 }
 .plan-summary-check svg {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   stroke-width: 2.5;
 }
 .plan-summary-title {
@@ -807,8 +815,9 @@ html[data-theme-id="porcelain"] .plan-shadow {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
 }
 .plan-summary-chevron {
   flex: none;

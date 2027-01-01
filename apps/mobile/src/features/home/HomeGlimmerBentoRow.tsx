@@ -27,51 +27,6 @@ function resolveQuotaSemanticColor(
   return defaultColor;
 }
 
-function QuotaTrackRow(props: {
-  readonly label: string;
-  readonly percent: number;
-  readonly fillColor: string;
-  readonly trackColor: string;
-  readonly labelColor: string;
-  readonly valueColor: string;
-}) {
-  const clamped = Math.min(100, Math.max(0, Math.round(props.percent)));
-  const fillWidth = clamped === 0 ? 0 : Math.max(4, clamped);
-  return (
-    <View className="flex-row items-center gap-2">
-      <AppText
-        numberOfLines={1}
-        className="min-w-6 max-w-12 shrink-0 text-[11px] font-t3-medium"
-        style={{ color: props.labelColor }}
-      >
-        {props.label}
-      </AppText>
-      <View
-        className="h-1 flex-1 overflow-hidden rounded-full"
-        style={{ backgroundColor: props.trackColor }}
-      >
-        {fillWidth > 0 ? (
-          <View
-            style={{
-              width: `${fillWidth}%`,
-              height: "100%",
-              backgroundColor: props.fillColor,
-              borderRadius: 999,
-            }}
-          />
-        ) : null}
-      </View>
-      <AppText
-        numberOfLines={1}
-        className="w-8 shrink-0 text-right text-[11px] font-t3-semibold"
-        style={[GLIMMER_TABULAR_NUM_STYLE, { color: props.valueColor }]}
-      >
-        {`${clamped}%`}
-      </AppText>
-    </View>
-  );
-}
-
 export interface HomeGlimmerBentoRowProps {
   readonly visible: boolean;
   readonly appearance: MobileThemeAppearance;
@@ -84,9 +39,9 @@ export interface HomeGlimmerBentoRowProps {
 }
 
 /**
- * Equal-height precision dual instrument row:
- * - Left tile: Model Quota with large 26px tabular KPI + real 4px 5h / weekly progress tracks.
- * - Right tile: File Transfer & Host Hub with live telemetry KPI + real transfer track.
+ * Compact dual telemetry strip so recent conversations remain front and center on mobile Home:
+ * - Left pill: Model Quota with crisp tabular reading and ultra-thin 3px progress track.
+ * - Right pill: File Transfer / Host status with live reading and zero redundant status repetition.
  */
 export function HomeGlimmerBentoRow(props: HomeGlimmerBentoRowProps) {
   const gt = useGT();
@@ -113,7 +68,7 @@ export function HomeGlimmerBentoRow(props: HomeGlimmerBentoRowProps) {
     },
   );
 
-  const { activeTask, queuedCount } = useFileTransferManagerSnapshot();
+  const { activeTask } = useFileTransferManagerSnapshot();
   const unreadFiles = useUnreadFileTransferCount(props.visible);
   const totalHostCount = props.environments.length;
   const connectedHostCount = props.environments.filter(
@@ -122,7 +77,6 @@ export function HomeGlimmerBentoRow(props: HomeGlimmerBentoRowProps) {
 
   const cardBg = depthTokens.silkCardBg ?? fallback.silkCardBg;
   const cardBorder = depthTokens.silkCardBorder ?? fallback.silkCardBorder;
-  const topHighlight = depthTokens.silkCardTopHighlight ?? fallback.silkCardTopHighlight;
   const accent = depthTokens.accent ?? fallback.accent;
   const accentText = depthTokens.accentText ?? fallback.accentText;
   const okColor = depthTokens.ok ?? fallback.ok;
@@ -139,38 +93,14 @@ export function HomeGlimmerBentoRow(props: HomeGlimmerBentoRowProps) {
       : undefined;
   const openTransferOrHost = props.onOpenFileTransfer ?? props.onOpenEnvironments;
 
-  const quotaTracks = useMemo(() => {
-    const rows: Array<{
-      readonly key: string;
-      readonly label: string;
-      readonly percent: number;
-      readonly baseColor: string;
-    }> = [];
-    if (quotaMetrics.innerPercent !== null) {
-      rows.push({
-        key: "session",
-        label: quotaMetrics.innerLabel,
-        percent: quotaMetrics.innerPercent,
-        baseColor: accent,
-      });
-    }
-    if (quotaMetrics.outerPercent !== null) {
-      rows.push({
-        key: "weekly",
-        label: quotaMetrics.outerLabel,
-        percent: quotaMetrics.outerPercent,
-        baseColor: quotaMetrics.innerPercent !== null ? okColor : accent,
-      });
-    }
-    return rows;
-  }, [
-    accent,
-    okColor,
-    quotaMetrics.innerLabel,
-    quotaMetrics.innerPercent,
-    quotaMetrics.outerLabel,
-    quotaMetrics.outerPercent,
-  ]);
+  const primaryTrackPercent = quotaMetrics.innerPercent ?? quotaMetrics.outerPercent;
+  const primaryTrackColor =
+    primaryTrackPercent !== null
+      ? resolveQuotaSemanticColor(primaryTrackPercent, accent, {
+          warn: warnColor,
+          bad: badColor,
+        })
+      : accent;
 
   const quotaHealthColor =
     quotaMetrics.headlinePercent === null
@@ -187,25 +117,27 @@ export function HomeGlimmerBentoRow(props: HomeGlimmerBentoRowProps) {
     bad: badColor,
   });
 
-  const quotaFallbackCaption = balanceSummary.displayLabel
-    ? gt("Custom API")
-    : connected
-      ? gt("View limits")
-      : gt("Offline");
+  const quotaDisplayValue =
+    quotaMetrics.headlinePercent !== null
+      ? `${quotaMetrics.headlinePercent}%`
+      : (balanceSummary.displayLabel ?? "–");
 
   const quotaA11yReading =
     quotaMetrics.headlinePercent !== null
       ? `${quotaMetrics.headlinePercent}%`
       : (balanceSummary.displayLabel ?? gt("View limits"));
 
-  const transferMetric =
+  const hostCountLabel =
+    totalHostCount > 1 ? `${connectedHostCount}/${totalHostCount}` : String(connectedHostCount);
+
+  const transferDisplayValue =
     activeTask !== null
       ? activeTask.percent !== null
         ? `${activeTask.percent}%`
         : gt("Sync")
       : unreadFiles > 0
         ? String(unreadFiles)
-        : String(connectedHostCount);
+        : hostCountLabel;
 
   const transferStatusLine =
     activeTask !== null
@@ -220,20 +152,8 @@ export function HomeGlimmerBentoRow(props: HomeGlimmerBentoRowProps) {
             })
           : gt("No host online");
 
-  const transferCaption =
-    activeTask !== null
-      ? queuedCount > 0
-        ? gt("Transferring · +{count} queued", { count: queuedCount })
-        : gt("Transferring now")
-      : props.onOpenFileTransfer
-        ? gt("Files & relay")
-        : gt("Host devices");
-
-  const hostCountLabel =
-    totalHostCount > 1 ? `${connectedHostCount}/${totalHostCount}` : String(connectedHostCount);
-
-  const cardSurfaceStyle = {
-    borderRadius: 18,
+  const pillSurfaceStyle = {
+    borderRadius: 14,
     borderCurve: "continuous" as const,
     backgroundColor: cardBg,
     borderWidth: StyleSheet.hairlineWidth,
@@ -242,9 +162,9 @@ export function HomeGlimmerBentoRow(props: HomeGlimmerBentoRowProps) {
     ...(Platform.OS === "ios"
       ? {
           shadowColor: "#141413",
-          shadowOpacity: props.appearance === "dark" ? 0.22 : 0.04,
-          shadowRadius: 10,
-          shadowOffset: { width: 0, height: 3 },
+          shadowOpacity: props.appearance === "dark" ? 0.16 : 0.03,
+          shadowRadius: 6,
+          shadowOffset: { width: 0, height: 2 },
         }
       : {
           elevation: 1,
@@ -252,7 +172,7 @@ export function HomeGlimmerBentoRow(props: HomeGlimmerBentoRowProps) {
   };
 
   return (
-    <View className="mt-3 flex-row items-stretch gap-2.5">
+    <View className="mt-2 flex-row items-stretch gap-2">
       <GlimmerPressable
         haptic="selection"
         accessibilityRole="button"
@@ -261,30 +181,18 @@ export function HomeGlimmerBentoRow(props: HomeGlimmerBentoRowProps) {
         onPress={openUsage}
         containerStyle={{ flex: 1, minWidth: 0 }}
         style={[
-          cardSurfaceStyle,
-          { flex: 1, minHeight: 126, padding: 14, justifyContent: "space-between" },
+          pillSurfaceStyle,
+          {
+            flex: 1,
+            minHeight: 50,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            justifyContent: "center",
+          },
         ]}
       >
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 14,
-            right: 14,
-            height: 0.5,
-            backgroundColor: topHighlight,
-          }}
-        />
-        <View className="flex-row items-center justify-between gap-1.5">
-          <AppText
-            numberOfLines={1}
-            className="min-w-0 shrink text-xs font-t3-semibold"
-            style={{ color: t2 }}
-          >
-            {gt("Quota")}
-          </AppText>
-          <View className="shrink-0 flex-row items-center gap-1.5">
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
             <View
               style={{
                 width: 6,
@@ -293,105 +201,51 @@ export function HomeGlimmerBentoRow(props: HomeGlimmerBentoRowProps) {
                 backgroundColor: quotaHealthColor,
               }}
             />
-            {quotaMetrics.activeProviderLabel ? (
-              <AppText
-                numberOfLines={1}
-                className="max-w-[74px] text-[11px] font-t3-medium"
-                style={{ color: t3 }}
-              >
-                {quotaMetrics.activeProviderLabel}
-              </AppText>
-            ) : null}
+            <AppText
+              numberOfLines={1}
+              className="min-w-0 shrink text-xs font-t3-medium"
+              style={{ color: t2 }}
+            >
+              {gt("Quota")}
+            </AppText>
+          </View>
+          <View className="shrink-0 flex-row items-center gap-1">
+            <AppText
+              numberOfLines={1}
+              style={[
+                GLIMMER_TABULAR_NUM_STYLE,
+                {
+                  fontSize: 15,
+                  lineHeight: 18,
+                  fontWeight: "600",
+                  letterSpacing: -0.2,
+                  color: quotaMetrics.headlinePercent !== null ? quotaValueColor : t3,
+                },
+              ]}
+            >
+              {quotaDisplayValue}
+            </AppText>
             {openUsage ? <SymbolView name="chevron.right" size={10} tintColor={t3} /> : null}
           </View>
         </View>
 
-        <View className="mt-2 flex-row items-baseline gap-1.5">
-          {quotaMetrics.headlinePercent !== null ? (
-            <>
-              <AppText
-                numberOfLines={1}
-                style={[
-                  GLIMMER_TABULAR_NUM_STYLE,
-                  {
-                    fontSize: 26,
-                    lineHeight: 30,
-                    fontWeight: "700",
-                    letterSpacing: -0.6,
-                    color: quotaValueColor,
-                  },
-                ]}
-              >
-                {`${quotaMetrics.headlinePercent}%`}
-              </AppText>
-              {quotaMetrics.poolSummary ? (
-                <AppText
-                  numberOfLines={1}
-                  className="shrink text-[11px] font-t3-medium"
-                  style={[GLIMMER_TABULAR_NUM_STYLE, { color: t3 }]}
-                >
-                  {quotaMetrics.poolSummary}
-                </AppText>
-              ) : null}
-            </>
-          ) : balanceSummary.displayLabel ? (
-            <AppText
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.75}
-              style={[
-                GLIMMER_TABULAR_NUM_STYLE,
-                {
-                  fontSize: 20,
-                  lineHeight: 26,
-                  fontWeight: "700",
-                  letterSpacing: -0.3,
-                  color: t1,
-                },
-              ]}
-            >
-              {balanceSummary.displayLabel}
-            </AppText>
-          ) : (
-            <AppText
-              numberOfLines={1}
-              style={[
-                GLIMMER_TABULAR_NUM_STYLE,
-                {
-                  fontSize: 26,
-                  lineHeight: 30,
-                  fontWeight: "700",
-                  color: t3,
-                },
-              ]}
-            >
-              –
-            </AppText>
-          )}
-        </View>
-
-        <View className="mt-2.5 gap-1.5">
-          {quotaTracks.length > 0 ? (
-            quotaTracks.map((track) => (
-              <QuotaTrackRow
-                key={track.key}
-                label={track.label}
-                percent={track.percent}
-                fillColor={resolveQuotaSemanticColor(track.percent, track.baseColor, {
-                  warn: warnColor,
-                  bad: badColor,
-                })}
-                trackColor={trackBg}
-                labelColor={t3}
-                valueColor={t2}
+        {primaryTrackPercent !== null ? (
+          <View
+            className="mt-2 h-[3px] overflow-hidden rounded-full"
+            style={{ backgroundColor: trackBg }}
+          >
+            {primaryTrackPercent > 0 ? (
+              <View
+                style={{
+                  width: `${Math.min(100, Math.max(4, Math.round(primaryTrackPercent)))}%`,
+                  height: "100%",
+                  backgroundColor: primaryTrackColor,
+                  borderRadius: 999,
+                }}
               />
-            ))
-          ) : (
-            <AppText numberOfLines={1} className="text-[11px]" style={{ color: t3 }}>
-              {quotaFallbackCaption}
-            </AppText>
-          )}
-        </View>
+            ) : null}
+          </View>
+        ) : null}
       </GlimmerPressable>
 
       <GlimmerPressable
@@ -402,44 +256,59 @@ export function HomeGlimmerBentoRow(props: HomeGlimmerBentoRowProps) {
         onPress={openTransferOrHost}
         containerStyle={{ flex: 1, minWidth: 0 }}
         style={[
-          cardSurfaceStyle,
-          { flex: 1, minHeight: 126, padding: 14, justifyContent: "space-between" },
+          pillSurfaceStyle,
+          {
+            flex: 1,
+            minHeight: 50,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            justifyContent: "center",
+          },
         ]}
       >
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 14,
-            right: 14,
-            height: 0.5,
-            backgroundColor: topHighlight,
-          }}
-        />
-        <View className="flex-row items-center justify-between gap-1.5">
-          <AppText
-            numberOfLines={1}
-            className="min-w-0 shrink text-xs font-t3-semibold"
-            style={{ color: t2 }}
-          >
-            {props.onOpenFileTransfer ? gt("File Transfer") : gt("Host devices")}
-          </AppText>
-          <View className="shrink-0 flex-row items-center gap-1.5">
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
             <View
               style={{
                 width: 6,
                 height: 6,
                 borderRadius: 3,
-                backgroundColor: connectedHostCount > 0 ? okColor : t3,
+                backgroundColor:
+                  activeTask !== null || unreadFiles > 0
+                    ? accent
+                    : connectedHostCount > 0
+                      ? okColor
+                      : t3,
               }}
             />
             <AppText
               numberOfLines={1}
-              className="text-[11px] font-t3-medium"
-              style={[GLIMMER_TABULAR_NUM_STYLE, { color: t3 }]}
+              className="min-w-0 shrink text-xs font-t3-medium"
+              style={{ color: t2 }}
             >
-              {hostCountLabel}
+              {props.onOpenFileTransfer ? gt("File Transfer") : gt("Host devices")}
+            </AppText>
+          </View>
+          <View className="shrink-0 flex-row items-center gap-1">
+            <AppText
+              numberOfLines={1}
+              style={[
+                GLIMMER_TABULAR_NUM_STYLE,
+                {
+                  fontSize: 15,
+                  lineHeight: 18,
+                  fontWeight: "600",
+                  letterSpacing: -0.2,
+                  color:
+                    activeTask !== null || unreadFiles > 0
+                      ? accentText
+                      : connectedHostCount > 0
+                        ? t1
+                        : t3,
+                },
+              ]}
+            >
+              {transferDisplayValue}
             </AppText>
             {openTransferOrHost ? (
               <SymbolView name="chevron.right" size={10} tintColor={t3} />
@@ -447,66 +316,21 @@ export function HomeGlimmerBentoRow(props: HomeGlimmerBentoRowProps) {
           </View>
         </View>
 
-        <View className="mt-2 flex-row items-baseline gap-1.5">
-          <AppText
-            numberOfLines={1}
-            style={[
-              GLIMMER_TABULAR_NUM_STYLE,
-              {
-                fontSize: 26,
-                lineHeight: 30,
-                fontWeight: "700",
-                letterSpacing: -0.6,
-                color:
-                  activeTask !== null || unreadFiles > 0
-                    ? accentText
-                    : connectedHostCount > 0
-                      ? t1
-                      : t3,
-              },
-            ]}
+        {activeTask !== null && activeTask.percent !== null ? (
+          <View
+            className="mt-2 h-[3px] overflow-hidden rounded-full"
+            style={{ backgroundColor: trackBg }}
           >
-            {transferMetric}
-          </AppText>
-          {activeTask === null && unreadFiles === 0 && connectedHostCount > 0 ? (
-            <AppText
-              numberOfLines={1}
-              className="min-w-0 shrink text-xs font-t3-medium"
-              style={{ color: t2 }}
-            >
-              {transferStatusLine}
-            </AppText>
-          ) : null}
-        </View>
-
-        <View className="mt-2.5 gap-1">
-          {activeTask !== null || unreadFiles > 0 || connectedHostCount === 0 ? (
-            <AppText numberOfLines={1} className="text-xs font-t3-medium" style={{ color: t1 }}>
-              {transferStatusLine}
-            </AppText>
-          ) : null}
-          {activeTask !== null && activeTask.percent !== null ? (
             <View
-              className="mt-0.5 h-1 overflow-hidden rounded-full"
-              style={{ backgroundColor: trackBg }}
-            >
-              <View
-                style={{
-                  width: `${Math.min(100, Math.max(4, activeTask.percent))}%`,
-                  height: "100%",
-                  backgroundColor: accent,
-                  borderRadius: 999,
-                }}
-              />
-            </View>
-          ) : (
-            <AppText numberOfLines={1} className="text-[11px]" style={{ color: t3 }}>
-              {activeTask === null && unreadFiles === 0 && connectedHostCount > 0
-                ? `${gt("Ready")} · ${transferCaption}`
-                : transferCaption}
-            </AppText>
-          )}
-        </View>
+              style={{
+                width: `${Math.min(100, Math.max(4, activeTask.percent))}%`,
+                height: "100%",
+                backgroundColor: accent,
+                borderRadius: 999,
+              }}
+            />
+          </View>
+        ) : null}
       </GlimmerPressable>
     </View>
   );

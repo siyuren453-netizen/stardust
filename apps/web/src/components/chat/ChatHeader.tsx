@@ -1,7 +1,3 @@
-import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { configuredHostedAppUrl } from "../../hostedPairing";
-import { copyThreadReference } from "../../lib/copyThreadReference";
-import { openGuestShareDialog } from "./guestShareDialogState";
 import { Button } from "../ui/button";
 import { useUiText } from "~/i18n/useUiText";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
@@ -21,7 +17,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { T, useGT, useLocale, Var } from "gt-react";
 import { QuotaTopbar } from "../usage/QuotaTopbar";
 import { PageTopBar } from "../shell/PageTopBar";
 import { useHasShellStatusBar } from "../shell/ShellStatusBar";
@@ -29,7 +25,6 @@ import {
   ChevronDownIcon,
   EllipsisIcon,
   FolderIcon,
-  ShareIcon,
   CircleHelpIcon,
   GitBranchIcon,
   ShieldAlertIcon,
@@ -114,7 +109,6 @@ export const ChatHeader = memo(function ChatHeader({
   parentThreadLink,
   onOpenThread,
   rightPanelOpen,
-  onOpenFiles,
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
@@ -128,7 +122,6 @@ export const ChatHeader = memo(function ChatHeader({
   actions,
 }: ChatHeaderProps) {
   const gt = useGT();
-  const m = useMessages();
   const text = useUiText();
   const botHeader = use(BotThreadHeaderContext);
   const waitingLabel =
@@ -315,7 +308,7 @@ export const ChatHeader = memo(function ChatHeader({
       onContextMenu={handleHeaderContextMenu}
     >
       <PageTopBar
-        className="@container/quota-header h-10 gap-1.5 border-border/55 bg-background/85 [[data-glimmer-shell]_&]:pl-4!"
+        className="@container/quota-header h-9 gap-1.5 border-transparent bg-transparent [[data-glimmer-shell]_&]:pl-4!"
         titleClassName="font-medium"
         actionsClassName="gap-0.5"
         tagsClassName="shrink-0 gap-1 @min-[40rem]/quota-header:max-w-[44cqi] @min-[40rem]/quota-header:gap-1.5"
@@ -553,54 +546,9 @@ export const ChatHeader = memo(function ChatHeader({
                 <QuotaTopbar />
               </div>
             ) : null}
-            {isServerThread && (
-              <div className="hidden shrink-0 items-center gap-0.5 @min-[32rem]/quota-header:flex">
-                <Button
-                  variant="ghost-muted"
-                  size="icon-sm"
-                  aria-label={canShareWithGuest ? gt("Share with guest") : gt("Copy thread")}
-                  title={canShareWithGuest ? gt("Share with guest") : gt("Copy thread")}
-                  onClick={() => {
-                    if (canShareWithGuest) openGuestShareDialog(activeThreadRef);
-                    else
-                      void copyThreadReference(
-                        threadChipCopyTarget(
-                          activeThreadRef,
-                          activeThreadTitle,
-                          configuredHostedAppUrl(),
-                          m,
-                        ),
-                      );
-                  }}
-                >
-                  <ShareIcon />
-                </Button>
-              </div>
-            )}
             {subagentsControl}
             {swarmBoardControl}
             {botHeader?.actions}
-            {isServerThread && (
-              <div className="hidden shrink-0 items-center gap-0.5 @min-[32rem]/quota-header:flex">
-                {activeProject && onOpenFiles && (
-                  <Button
-                    variant="ghost-muted"
-                    size="icon-sm"
-                    aria-label={gt("File explorer")}
-                    title={gt("File explorer")}
-                    onClick={onOpenFiles}
-                  >
-                    <FolderIcon />
-                  </Button>
-                )}
-              </div>
-            )}
-            {actions ? (
-              <span
-                aria-hidden
-                className="mx-0.5 hidden h-3.5 w-px bg-border/65 @min-[32rem]/quota-header:inline-block"
-              />
-            ) : null}
             {actions}
             {isServerThread && (
               <div className="hidden shrink-0 items-center @min-[32rem]/quota-header:flex">

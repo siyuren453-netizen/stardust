@@ -315,7 +315,7 @@ export function ChatViewComposerDock({
                   {props.dockedWork ? (
                     <div
                       data-docked-work-surface="true"
-                      className="surface-glass mx-auto mb-1.5 w-full max-w-(--chat-content-max-width) rounded-xl border border-border/45 px-2.5 py-1.5 [&_[data-thread-now-line]]:px-0 [&_[data-thread-now-line]]:pb-0"
+                      className="mx-auto mb-1.5 w-full max-w-(--chat-content-max-width) rounded-lg border border-border/50 bg-muted/40 px-2.5 py-1.5 [&_[data-thread-now-line]]:px-0 [&_[data-thread-now-line]]:pb-0"
                     >
                       <ThreadNowLine item={props.dockedWork} />
                     </div>

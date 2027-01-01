@@ -326,7 +326,7 @@ function HomeGlimmerThreadsSectionHeader(
     .join(" ｜ ");
   if (props.searching && !filterActions.length) return null;
   return (
-    <View className="mx-4 mt-4 flex-row flex-wrap items-center justify-between gap-x-2">
+    <View className="mx-4 mt-3 flex-row flex-wrap items-center justify-between gap-x-2">
       {!props.searching ? (
         <AppText
           accessibilityRole="header"
@@ -1074,6 +1074,7 @@ export function HomeScreen(props: HomeScreenProps) {
           nowMs={nowMs}
           appearance={themeAppearance}
           hostLabel={activeHeroHostLabel}
+          hasConversations={displayListItems.length > 0}
           bentoSlot={
             !props.searchActive ? (
               <HomeGlimmerBentoRow

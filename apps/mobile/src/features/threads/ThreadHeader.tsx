@@ -46,7 +46,8 @@ export function ThreadHeader(
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
 
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const actions: AppBarAction[] = props.hasThreadCwd
+  const showStandaloneFilesAction = props.hasThreadCwd && layout.usesSplitView;
+  const actions: AppBarAction[] = showStandaloneFilesAction
     ? [
         {
           accessibilityLabel: filesVisible ? gt("Close files") : gt("Open files"),
@@ -68,8 +69,20 @@ export function ThreadHeader(
 
   const useCompactToolsMenu = !props.draft || (Platform.OS === "ios" && !layout.usesSplitView);
   const conversationTools = props.conversationTools ?? [];
-  const toolItems = [
+  const toolItems: AppBarMenuItem[] = [
     ...conversationTools,
+    ...(props.hasThreadCwd && !layout.usesSplitView
+      ? [
+          {
+            id: "toggle-files",
+            title: filesVisible ? gt("Close files") : gt("Open files"),
+            icon: "folder",
+            selected: filesVisible,
+            disabled: !props.gitControls.canOpenFiles,
+            onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
+          },
+        ]
+      : []),
     ...(Platform.OS === "android" && !layout.usesSplitView && !props.draft
       ? [
           {

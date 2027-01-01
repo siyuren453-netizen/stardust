@@ -368,7 +368,7 @@ export function ThreadSubagentsBar({
     <section
       aria-label={gt("Active subagents", { $context: "subagent list region aria-label" })}
       data-thread-subagents-bar="true"
-      className="surface-glass mx-auto mb-1.5 w-full max-w-(--chat-content-max-width) overflow-hidden rounded-xl border border-border/55 shadow-2xs"
+      className="mx-auto mb-1.5 w-full max-w-(--chat-content-max-width) overflow-hidden rounded-lg border border-border/50 bg-muted/40"
     >
       <button
         type="button"

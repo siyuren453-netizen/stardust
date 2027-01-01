@@ -6,7 +6,12 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { EllipsisIcon, GitCompareArrowsIcon } from "lucide-react";
+import {
+  EllipsisIcon,
+  FolderIcon,
+  GitCompareArrowsIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ThreadSwarmBoardDrawer } from "../../../custom/ThreadSwarmBoardDrawer";
@@ -335,7 +340,61 @@ export function ChatViewColumnHeader({
       showSplitWorkbenchControl={!splitPane && !isMobile}
     />
   );
+  const primaryPanelControls = (
+    <PanelLayoutControls
+      compact
+      {...panelToggleControlProps}
+      showThreadPanelControl={false}
+      showTerminalControl={!isMobile || terminalOpen}
+      showRightPanelControl={!isMobile || rightPanelOpen}
+      showSplitWorkbenchControl={false}
+    />
+  );
+  const secondaryPanelControls = (
+    <PanelLayoutControls
+      compact
+      {...panelToggleControlProps}
+      showThreadPanelControl={
+        !inlineRightPanelOwnsTitleBar || splitManagedHeader || paneToolbarTarget !== null
+      }
+      showTerminalControl={false}
+      showRightPanelControl={false}
+      showSplitWorkbenchControl={!splitPane && !isMobile}
+    />
+  );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
+  const secondaryToolsPopover = (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button size="icon-sm" variant="ghost-muted" aria-label={gt("More thread tools")} />
+        }
+      >
+        <SlidersHorizontalIcon className="size-3.5" aria-hidden />
+      </PopoverTrigger>
+      <PopoverPopup side="bottom" align="end" width="sm" padding="compact">
+        <div className="flex flex-col gap-1">
+          <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
+            {gt("Thread tools")}
+          </p>
+          {isServerThread && activeProject ? (
+            <button
+              type="button"
+              onClick={onOpenFiles}
+              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent"
+            >
+              <FolderIcon className="size-3.5 text-muted-foreground" aria-hidden />
+              <span>{gt("File explorer")}</span>
+            </button>
+          ) : null}
+          <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground">
+            <span>{gt("Panels and layout")}</span>
+            {secondaryPanelControls}
+          </div>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
   const overflowControls = (
     <Popover>
       <PopoverTrigger
@@ -354,6 +413,16 @@ export function ChatViewColumnHeader({
             <span>{gt("Code changes")}</span>
             {topbarDiffControl}
           </div>
+          {isServerThread && activeProject ? (
+            <button
+              type="button"
+              onClick={onOpenFiles}
+              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent"
+            >
+              <FolderIcon className="size-3.5 text-muted-foreground" aria-hidden />
+              <span>{gt("File explorer")}</span>
+            </button>
+          ) : null}
           <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground">
             <span>{gt("Panels and layout")}</span>
             {panelToggleControls}
@@ -382,7 +451,8 @@ export function ChatViewColumnHeader({
             <>
               <div className="hidden items-center gap-0.5 @min-[44rem]/quota-header:flex">
                 {topbarDiffControl}
-                {panelToggleControls}
+                {primaryPanelControls}
+                {secondaryToolsPopover}
               </div>
               <div className="@min-[44rem]/quota-header:hidden">{overflowControls}</div>
             </>

@@ -125,7 +125,7 @@ export function HomeGlimmerStatusBar(props: {
         hitSlop={6}
         style={{
           minHeight: 36,
-          maxWidth: 196,
+          maxWidth: 224,
           flexDirection: "row",
           alignItems: "center",
           gap: 6,
@@ -163,13 +163,15 @@ export function HomeGlimmerStatusBar(props: {
         >
           {host}
         </AppText>
-        <AppText
-          numberOfLines={1}
-          className="shrink-0 text-xs font-t3-medium"
-          style={{ color: statusTextColor }}
-        >
-          {statusLabel}
-        </AppText>
+        {!isConnected ? (
+          <AppText
+            numberOfLines={1}
+            className="shrink-0 text-xs font-t3-medium"
+            style={{ color: statusTextColor }}
+          >
+            {statusLabel}
+          </AppText>
+        ) : null}
         <SymbolView name="chevron.right" size={10} tintColor={t3} />
       </GlimmerPressable>
     </View>

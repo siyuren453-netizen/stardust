@@ -49,6 +49,7 @@ export interface HomeGlimmerHeroSectionProps {
   readonly nowMs: number;
   readonly appearance?: MobileThemeAppearance | undefined;
   readonly hostLabel?: string | null | undefined;
+  readonly hasConversations?: boolean | undefined;
   readonly bentoSlot?: ReactNode;
   readonly getModel: (thread: EnvironmentThreadShell) => string;
   readonly attentionThreads: readonly EnvironmentThreadShell[];
@@ -632,6 +633,7 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
   const fallback = getGlimmerDepthTokens(appearance);
   const hasRunning = props.runningThreads.length > 0;
   const hasAttention = props.attentionThreads.length > 0;
+  const showStandbyCard = !hasRunning && !hasAttention && !props.hasConversations;
 
   const attentionSection = hasAttention ? (
     <View className={hasRunning ? "mt-4 gap-2.5" : "gap-2.5"}>
@@ -691,8 +693,12 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
     </View>
   ) : null;
 
+  if (!hasRunning && !hasAttention && !showStandbyCard && !props.bentoSlot) {
+    return null;
+  }
+
   return (
-    <View className="mx-4 mt-2.5">
+    <View className={hasRunning || hasAttention || showStandbyCard ? "mx-4 mt-2.5" : "mx-4 mt-1"}>
       {hasRunning ? (
         <GlimmerObsidianSurface appearance={appearance} tokens={tokens} borderRadius={20}>
           {props.runningThreads.map((thread, index) => {
@@ -718,14 +724,14 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
         </GlimmerObsidianSurface>
       ) : hasAttention ? (
         attentionSection
-      ) : (
+      ) : showStandbyCard ? (
         <StandbyCommandCard
           appearance={appearance}
           hostLabel={props.hostLabel}
           onStartNewTask={props.onStartNewTask}
           onViewAllSessions={props.onViewAllSessions}
         />
-      )}
+      ) : null}
 
       {props.bentoSlot}
 

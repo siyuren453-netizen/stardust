@@ -90,20 +90,12 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             {ctx.assistantResponseAvatar}
             <span className="text-sm font-semibold tracking-tight text-foreground">{author}</span>
             {ctx.assistantResponseModel ? (
-              <>
-                <span>
-                  {formatModelSlugName(ctx.assistantResponseModel.model)}
-                  {ctx.assistantResponseModel.options
-                    ?.filter((option) => option.id === "reasoningEffort")
-                    .map((option) => " \u00b7 " + String(option.value))}
-                </span>
-                <time dateTime={row.message.createdAt}>
-                  {new Intl.DateTimeFormat(undefined, {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  }).format(new Date(row.message.createdAt))}
-                </time>
-              </>
+              <span>
+                {formatModelSlugName(ctx.assistantResponseModel.model)}
+                {ctx.assistantResponseModel.options
+                  ?.filter((option) => option.id === "reasoningEffort")
+                  .map((option) => " \u00b7 " + String(option.value))}
+              </span>
             ) : null}
           </div>
         ) : null}
@@ -273,7 +265,6 @@ export function AssistantMetaTimelineRow({
         message={row.message}
         showCopyButton={row.showAssistantCopyButton}
         copyStreaming={row.assistantCopyStreaming}
-        alwaysVisible
       />
     </div>
   );
@@ -340,10 +331,10 @@ function AssistantMessageMeta({
       <div
         data-assistant-message-meta=""
         className={cn(
-          "flex min-w-0 items-center gap-2 text-xs tabular-nums transition-opacity duration-200 max-sm:gap-1",
+          "flex min-w-0 items-center gap-1.5 text-xs tabular-nums transition-opacity duration-200 max-sm:gap-1",
           alwaysVisible
             ? "opacity-100"
-            : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
+            : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 hover:opacity-100",
           className,
         )}
       >
